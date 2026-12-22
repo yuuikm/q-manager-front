@@ -22,6 +22,8 @@ export const USER_ENDPOINTS = {
 
 export const DOCUMENT_ENDPOINTS = {
   GET_DOCUMENTS: `${API_BASE_URL}/documents`,
+  GET_CATALOG: `${API_BASE_URL}/documents/catalog`,
+  GET_TYPES: `${API_BASE_URL}/documents/types`,
   GET_DOCUMENT: `${API_BASE_URL}/documents`,
   GET_CATEGORIES: `${API_BASE_URL}/categories`,
   GET_SUBCATEGORIES: `${API_BASE_URL}/subcategories`,

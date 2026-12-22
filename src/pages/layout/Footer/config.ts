@@ -18,18 +18,9 @@ export const FOOTER_COMPANY = {
     address: 'г. Алматы, ул. Байзакова 299',
     phone: '+7 (727) 274-93-92',
     phoneRaw: '+77272749392',
-    email: 'info@q-manager.kz',
+    email: 'info@standard.kz',
   },
 };
-
-export const FOOTER_ISO_DIRECTIONS: FooterLinkItem[] = [
-  { label: 'СМК (ISO 9001:2015) — Качество', path: ROUTES.COURSES },
-  { label: 'СЭМ (ISO 14001:2015) — Экология', path: ROUTES.COURSES },
-  { label: 'СМОТ (ISO 45001:2018) — Охрана труда', path: ROUTES.COURSES },
-  { label: 'СМАК (ISO 37001:2025) — Антикоррупция', path: ROUTES.COURSES },
-  { label: 'СМБПП (ISO 22000) — Пищевая безопасность', path: ROUTES.COURSES },
-  { label: 'Европейская модель EFQM', path: ROUTES.COURSES },
-];
 
 export const FOOTER_FORMATS_SERVICES: FooterLinkItem[] = [
   { label: 'Онлайн-курсы (Zoom / Teams)', path: ROUTES.COURSES_ONLINE },
@@ -40,6 +31,7 @@ export const FOOTER_FORMATS_SERVICES: FooterLinkItem[] = [
 ];
 
 export const FOOTER_LEGAL_LINKS: FooterLinkItem[] = [
-  { label: 'Политика конфиденциальности', path: '#' },
-  { label: 'Публичная оферта', path: '#' },
+  { label: 'Политика конфиденциальности', path: ROUTES.PRIVACY_POLICY },
+  { label: 'Публичная оферта', path: ROUTES.PUBLIC_OFFER },
+  { label: 'Обработка персональных данных', path: ROUTES.PERSONAL_DATA },
 ];

@@ -1,17 +1,49 @@
-import { type FC, useState } from 'react';
+import { type FC, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AuthModal from 'components/shared/AuthModal';
-import {
-  FOOTER_COMPANY,
-  FOOTER_ISO_DIRECTIONS,
-  FOOTER_FORMATS_SERVICES,
-  FOOTER_LEGAL_LINKS,
-} from './config';
+import { useAppSelector } from 'store/hooks';
+import { coursesAPI } from 'api/courses';
+import { documentsAPI } from 'api/documents';
+import { ROUTES } from 'constants/routes';
+import { FOOTER_COMPANY, FOOTER_FORMATS_SERVICES, FOOTER_LEGAL_LINKS, type FooterLinkItem } from './config';
+
+const DIRECTIONS_LIMIT = 5;
+
+const shuffle = <T,>(items: T[]): T[] => {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+};
 
 const currentYear = new Date().getFullYear();
 
 const Footer: FC = () => {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [directions, setDirections] = useState<FooterLinkItem[]>([]);
+  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+
+  useEffect(() => {
+    Promise.all([coursesAPI.getCourseCategories().catch(() => []), documentsAPI.getCategories().catch(() => [])]).then(
+      ([courseCategories, documentCategories]) => {
+        const seen = new Set<string>();
+        const items: FooterLinkItem[] = [];
+        courseCategories.forEach((category) => {
+          if (seen.has(category.name)) return;
+          seen.add(category.name);
+          items.push({ label: category.name, path: `${ROUTES.COURSES}?category=${encodeURIComponent(category.name)}` });
+        });
+        documentCategories.forEach((category) => {
+          if (seen.has(category.name)) return;
+          seen.add(category.name);
+          items.push({ label: category.name, path: `${ROUTES.DOCUMENTS}?category=${encodeURIComponent(category.name)}` });
+        });
+        setDirections(shuffle(items).slice(0, DIRECTIONS_LIMIT));
+      },
+    );
+  }, []);
 
   return (
     <>
@@ -61,7 +93,7 @@ const Footer: FC = () => {
                 Направления ISO
               </h4>
               <ul className="space-y-1.5 text-xs text-slate-400">
-                {FOOTER_ISO_DIRECTIONS.map((item) => (
+                {directions.map((item) => (
                   <li key={item.label}>
                     <Link to={item.path} className="hover:text-white transition-colors">
                       {item.label}
@@ -92,17 +124,34 @@ const Footer: FC = () => {
               <h4 className="text-xs font-bold uppercase tracking-wider text-white mb-3">
                 Личный кабинет
               </h4>
-              <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-                Авторизуйтесь для доступа к материалам курсов и купленным стандартам.
-              </p>
-              <button
-                type="button"
-                onClick={() => setIsAuthModalOpen(true)}
-                className="w-full py-2 px-3 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-xs"
-              >
-                <span className="material-symbols-outlined text-[16px]">lock</span>
-                <span>Войти в систему</span>
-              </button>
+              {isAuthenticated ? (
+                <>
+                  <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+                    Ваши курсы, купленные документы и сертификаты собраны в личном кабинете.
+                  </p>
+                  <Link
+                    to={ROUTES.PROFILE}
+                    className="w-full py-2 px-3 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-xs"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">account_circle</span>
+                    <span>Перейти в личный кабинет</span>
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+                    Авторизуйтесь для доступа к материалам курсов и купленным стандартам.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIsAuthModalOpen(true)}
+                    className="w-full py-2 px-3 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-xs"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">lock</span>
+                    <span>Войти в систему</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -111,9 +160,9 @@ const Footer: FC = () => {
             <p>© {currentYear} Платформа Q-Manager. Все права защищены.</p>
             <div className="flex gap-6">
               {FOOTER_LEGAL_LINKS.map((link) => (
-                <a key={link.label} href={link.path} className="hover:text-slate-200 transition-colors">
+                <Link key={link.label} to={link.path} className="hover:text-slate-200 transition-colors">
                   {link.label}
-                </a>
+                </Link>
               ))}
             </div>
           </div>

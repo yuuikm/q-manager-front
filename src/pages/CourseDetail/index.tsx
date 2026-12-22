@@ -1,365 +1,440 @@
-import { type FC, useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { useAppSelector } from 'store/hooks';
-import { useAuthModal } from 'hooks/useAuthModal';
-import AuthModal from 'components/shared/AuthModal';
-import { coursesAPI, type Course, type CourseMaterial } from 'api/courses';
-import { BASE_URL, COURSE_ENDPOINTS } from 'constants/endpoints.ts';
+import { type FC, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { coursesAPI, type Course, type CourseFormat, type CourseMaterial, type Test } from 'api/courses';
+import { ROUTES, generateRoute, routeHelpers } from 'constants/routes';
+import { COURSE_FORMATS, getCourseFormats } from 'constants/courseFormats';
+import CourseCard from 'components/cards/CourseCard';
+import { useLeadModal } from 'components/shared/LeadModal';
+import { ORDER_STATUS, useOrders } from 'hooks/useOrders';
+import LeadRequestSection from 'components/shared/LeadRequestSection';
+import { EmptyState, PageLoader } from 'components/ui/StateBlocks';
+import { formatPrice, pluralize, storageUrl, stripHtml, textToHtml } from 'utils/format';
+import Breadcrumbs from 'components/ui/Breadcrumbs';
+import { COURSE_FORMAT_DETAILS, COURSE_LEAD, MATERIAL_TYPES } from './config';
+
+type TabKey = 'program' | 'about' | 'outcomes' | 'requirements';
 
 const CourseDetail: FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAppSelector((state) => state.auth);
-  const { isOpen, openModal, closeModal } = useAuthModal();
   const [course, setCourse] = useState<Course | null>(null);
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
+  const [tests, setTests] = useState<Test[]>([]);
+  const [related, setRelated] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [enrolled, setEnrolled] = useState(false);
-  const [enrolling] = useState(false);
+  const orderStatus = useOrders().courseStatus(Number(id));
+  const enrolled = orderStatus === 'paid';
+  const [selectedFormat, setSelectedFormat] = useState<CourseFormat | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('program');
+  const [openModules, setOpenModules] = useState<number[]>([]);
+  const { openLeadModal } = useLeadModal();
 
   useEffect(() => {
-    const fetchCourse = async () => {
-      if (!id) return;
-      
-      try {
-        setLoading(true);
-        const [courseData, materialsData] = await Promise.all([
-          coursesAPI.getCourse(parseInt(id)),
-          coursesAPI.getCourseMaterials(parseInt(id))
-        ]);
+    if (!id) return;
+    const courseId = Number(id);
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      coursesAPI.getCourse(courseId),
+      coursesAPI.getCourseMaterials(courseId).catch(() => []),
+      coursesAPI.getCourseTests(courseId).catch(() => []),
+    ])
+      .then(([courseData, materialsData, testsData]) => {
+        if (cancelled) return;
         setCourse(courseData);
-        setMaterials(materialsData);
-
-        if (isAuthenticated) {
-          const token = localStorage.getItem('auth_token');
-          if (token) {
-            const resp = await fetch(COURSE_ENDPOINTS.USER_ENROLLED_COURSES, {
-              headers: {
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/json',
-              },
-            });
-            if (resp.ok) {
-              const data = await resp.json();
-              const isEnrolled = data.enrollments.some((e: any) => e.course_id === parseInt(id));
-              setEnrolled(isEnrolled);
-            }
-          }
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Ошибка загрузки курса');
-      } finally {
-        setLoading(false);
-      }
+        setMaterials([...materialsData].filter((item) => item.is_active !== false).sort((a, b) => a.sort_order - b.sort_order));
+        setTests(testsData.filter((item) => item.is_active !== false));
+        setSelectedFormat(getCourseFormats(courseData)[0] ?? null);
+        setActiveTab('program');
+        coursesAPI
+          .getCourses({ per_page: 3, exclude: courseData.id })
+          .then((page) => !cancelled && setRelated(page.data.filter((item) => item.id !== courseData.id).slice(0, 3)))
+          .catch(() => !cancelled && setRelated([]));
+      })
+      .catch((err: Error) => !cancelled && setError(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    window.scrollTo({ top: 0 });
+    return () => {
+      cancelled = true;
     };
+  }, [id]);
 
-    fetchCourse();
-  }, [id, isAuthenticated]);
 
-  const formatPrice = (price: number): string => {
-    return `${price}₸`;
-  };
-
-  const formatDate = (dateString: string): string => {
-    return new Date(dateString).toLocaleDateString('ru-RU', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
-
-  const handleEnroll = async () => {
-    if (!course) return;
-    
-    if (!isAuthenticated) {
-      openModal();
-      return;
-    }
-    
-    // Navigate to checkout page for course enrollment
-    navigate(`/checkout?type=course&id=${course.id}`);
-  };
-
-  const handleAuthSuccess = () => {
-    // After successful authentication, proceed with enrollment
-    handleEnroll();
-  };
-
-  const getMaterialIcon = (type: string): string => {
-    switch (type) {
-      case 'video':
-        return '🎥';
-      case 'pdf':
-        return '📄';
-      case 'doc':
-        return '📝';
-      case 'link':
-        return '🔗';
-      case 'text':
-        return '📖';
-      default:
-        return '📄';
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-6xl mx-auto">
-            <div className="animate-pulse">
-              <div className="h-8 bg-gray-200 rounded mb-4"></div>
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <div className="lg:col-span-2">
-                  <div className="bg-white rounded-lg shadow-md p-8">
-                    <div className="h-64 bg-gray-200 rounded mb-6"></div>
-                    <div className="h-6 bg-gray-200 rounded mb-4"></div>
-                    <div className="h-4 bg-gray-200 rounded mb-2"></div>
-                    <div className="h-4 bg-gray-200 rounded mb-8"></div>
-                    <div className="space-y-2">
-                      <div className="h-4 bg-gray-200 rounded"></div>
-                      <div className="h-4 bg-gray-200 rounded"></div>
-                      <div className="h-4 bg-gray-200 rounded"></div>
-                    </div>
-                  </div>
-                </div>
-                <div>
-                  <div className="bg-white rounded-lg shadow-md p-6">
-                    <div className="h-32 bg-gray-200 rounded mb-4"></div>
-                    <div className="h-8 bg-gray-200 rounded mb-4"></div>
-                    <div className="h-10 bg-gray-200 rounded"></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader />;
 
   if (error || !course) {
     return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-4xl mx-auto">
-            <div className="bg-white rounded-lg shadow-md p-8 text-center">
-              <h1 className="text-2xl font-bold text-red-600 mb-4">
-                {error || 'Курс не найден'}
-              </h1>
-              <button
-                onClick={() => navigate('/')}
-                className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                Вернуться на главную
-              </button>
-            </div>
-          </div>
-        </div>
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <EmptyState
+          icon="school"
+          title="Курс не найден"
+          description={error ?? 'Возможно, он снят с публикации.'}
+          action={
+            <Link to={ROUTES.COURSES} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">
+              Все курсы
+            </Link>
+          }
+        />
       </div>
     );
   }
 
+  const formats = getCourseFormats(course);
+  const image = storageUrl(course.featured_image);
+  const price = Number(course.price);
+  const authorName =
+    course.author && (course.author.first_name || course.author.last_name)
+      ? `${course.author.first_name ?? ''} ${course.author.last_name ?? ''}`.trim()
+      : course.author?.username;
+  const students = course.enrollments_count ?? course.current_students ?? 0;
+  const contentHtml = textToHtml(course.content);
+  const outcomesHtml = textToHtml(course.learning_outcomes);
+  const requirementsHtml = textToHtml(course.requirements);
+
+  const tabs: { key: TabKey; label: string; icon: string; visible: boolean }[] = [
+    { key: 'program', label: 'Программа курса', icon: 'menu_book', visible: true },
+    { key: 'about', label: 'О курсе', icon: 'info', visible: Boolean(stripHtml(course.content)) },
+    { key: 'outcomes', label: 'Результаты обучения', icon: 'workspace_premium', visible: Boolean(outcomesHtml) },
+    { key: 'requirements', label: 'Требования', icon: 'checklist', visible: Boolean(requirementsHtml) },
+  ];
+
+  const stats = [
+    { value: String(materials.length), label: pluralize(materials.length, ['модуль программы', 'модуля программы', 'модулей программы']) },
+    { value: tests.length ? 'Есть' : '—', label: 'Итоговое тестирование' },
+    { value: String(formats.length || 1), label: pluralize(formats.length || 1, ['формат обучения', 'формата обучения', 'форматов обучения']) },
+    { value: 'QR-код', label: 'Проверка сертификата', accent: true },
+  ];
+
+  const toggleModule = (moduleId: number) =>
+    setOpenModules((current) => (current.includes(moduleId) ? current.filter((item) => item !== moduleId) : [...current, moduleId]));
+
+  const allOpen = materials.length > 0 && openModules.length === materials.length;
+
+  const handleEnroll = () => {
+    if (enrolled) {
+      navigate(generateRoute(ROUTES.LEARN_COURSE, { id: course.id }));
+      return;
+    }
+    if (orderStatus) {
+      navigate(`${ROUTES.PROFILE}?tab=courses`);
+      return;
+    }
+    navigate(`${routeHelpers.checkout('course', course.id)}${selectedFormat ? `&format=${selectedFormat}` : ''}`);
+  };
+
+  const enrollLabel = enrolled ? 'Перейти к обучению' : orderStatus ? 'Посмотреть мою заявку' : 'Записаться на курс';
+  const enrollIcon = enrolled ? 'play_circle' : orderStatus ? 'pending_actions' : 'how_to_reg';
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-6xl mx-auto">
-          {/* Back button */}
-          <button
-            onClick={() => navigate(-1)}
-            className="mb-6 text-blue-600 hover:text-blue-800 font-medium flex items-center"
-          >
-            ← Назад
-          </button>
+    <div className="bg-[#F8FAFC]">
+      <Breadcrumbs items={[{ label: 'Обучение', to: ROUTES.COURSES }, { label: course.title }]} />
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            {/* Main content */}
-            <div className="lg:col-span-2">
-              <article className="bg-white rounded-lg shadow-md overflow-hidden">
-                {/* Header */}
-                <div className="p-8 border-b">
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
-                      {course.category?.name || 'Курс'}
-                    </span>
-                    <span className="text-gray-500 text-sm">
-                      {formatDate(course.created_at)}
-                    </span>
-                  </div>
+      <section className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-10 sm:px-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:px-8">
+        <div className="min-w-0 space-y-6">
+          <div className="flex flex-wrap items-center gap-2">
+            {course.category && (
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-brand-700 px-2.5 py-1 text-xs font-bold text-white">
+                <span className="material-symbols-outlined icon-filled text-[16px]">verified_user</span>
+                {course.category.name}
+              </span>
+            )}
+            {formats.map((format) => (
+              <span
+                key={format}
+                className="inline-flex items-center gap-1 rounded-md border border-brand-100 bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700"
+              >
+                <span className="material-symbols-outlined text-[16px]">{COURSE_FORMATS[format].icon}</span>
+                {COURSE_FORMATS[format].short}
+              </span>
+            ))}
+            <span className="inline-flex items-center gap-1 px-1 text-xs font-semibold text-slate-700">
+              <span className="material-symbols-outlined text-[16px]">qr_code_2</span>
+              Именной сертификат с QR-проверкой
+            </span>
+          </div>
 
-                  <h1 className="text-3xl font-bold text-gray-900 mb-4">
-                    {course.title}
-                  </h1>
+          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-4xl">{course.title}</h1>
+          {course.description && <p className="text-lg leading-relaxed text-slate-600">{stripHtml(course.description)}</p>}
 
-                  <p className="text-lg text-gray-600 leading-relaxed">
-                    {course.description}
-                  </p>
-                </div>
+          {image && (
+            <img src={image} alt={course.title} className="max-h-[360px] w-full rounded-2xl border border-slate-200 object-cover" />
+          )}
 
-                {/* Image */}
-                {course.featured_image && (
-                  <div className="w-full h-96 bg-gray-200 overflow-hidden">
-                    <img
-                      src={`${BASE_URL}storage/${course.featured_image}`}
-                      alt={course.title}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                )}
+          {authorName && (
+            <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-brand-900 text-lg font-bold text-white">
+                {authorName[0]?.toUpperCase()}
+              </div>
+              <div>
+                <p className="text-sm font-bold text-slate-900">{authorName}</p>
+                <span className="mt-1 inline-block rounded border border-brand-100 bg-brand-50 px-1.5 py-0.5 text-[11px] font-semibold text-brand-700">
+                  Автор и преподаватель курса
+                </span>
+              </div>
+            </div>
+          )}
 
-                {/* Content */}
-                <div className="p-8">
-                  <div
-                    className="prose prose-lg max-w-none"
-                    dangerouslySetInnerHTML={{ __html: course.content }}
-                  />
-                </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {stats.map((stat) => (
+              <div key={stat.label} className="rounded-2xl border border-slate-200 bg-white px-4 py-5 text-center">
+                <p className={`whitespace-nowrap text-xl font-extrabold sm:text-2xl ${stat.accent ? 'text-emerald-600' : 'text-brand-700'}`}>{stat.value}</p>
+                <p className="mt-1 text-xs text-slate-500">{stat.label}</p>
+              </div>
+            ))}
+          </div>
+        </div>
 
-                {/* Course details */}
-                <div className="p-8 border-t bg-gray-50">
-                  <h3 className="text-xl font-bold mb-4">Детали курса</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {course.duration_hours && (
-                      <div>
-                        <span className="font-medium">Продолжительность:</span>
-                        <span className="ml-2">{course.duration_hours} часов</span>
-                      </div>
-                    )}
-                    {course.max_students && (
-                      <div>
-                        <span className="font-medium">Максимум студентов:</span>
-                        <span className="ml-2">{course.max_students}</span>
-                      </div>
-                    )}
-                    {course.requirements && (
-                      <div className="md:col-span-2">
-                        <span className="font-medium">Требования:</span>
-                        <p className="mt-1 text-gray-600">{course.requirements}</p>
-                      </div>
-                    )}
-                    {course.learning_outcomes && (
-                      <div className="md:col-span-2">
-                        <span className="font-medium">Результаты обучения:</span>
-                        <p className="mt-1 text-gray-600">{course.learning_outcomes}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </article>
-
-              {/* Materials */}
-              {materials.length > 0 && (
-                <div className="mt-8 bg-white rounded-lg shadow-md p-8">
-                  <h3 className="text-xl font-bold mb-6">Материалы курса</h3>
-                  <div className="space-y-4">
-                    {materials.map((material) => (
-                      <div key={material.id} className="flex items-center p-4 border rounded-lg hover:bg-gray-50">
-                        <span className="text-2xl mr-4">{getMaterialIcon(material.type)}</span>
-                        <div className="flex-1">
-                          <h4 className="font-medium">{material.title}</h4>
-                          {material.description && (
-                            <p className="text-sm text-gray-600 mt-1">{material.description}</p>
-                          )}
-                        </div>
-                        {material.is_required && (
-                          <span className="bg-red-100 text-red-800 px-2 py-1 rounded text-xs">
-                            Обязательно
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
+        <aside className="lg:sticky lg:top-24 lg:self-start">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-200/70">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-5">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Стоимость обучения</p>
+                <p className={`mt-1 text-4xl font-extrabold tracking-tight ${price ? 'text-brand-700' : 'text-emerald-600'}`}>
+                  {formatPrice(course.price)}
+                </p>
+              </div>
+              {students > 0 && (
+                <span className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+                  {students} {pluralize(students, ['слушатель', 'слушателя', 'слушателей'])}
+                </span>
               )}
             </div>
 
-            {/* Sidebar */}
-            <div className="lg:col-span-1">
-              <div className="bg-white rounded-lg shadow-md p-6 sticky top-8">
-                <div className="text-center mb-6">
-                  <div className="text-3xl font-bold text-blue-600 mb-2">
-                    {formatPrice(course.price)}
-                  </div>
-                  <p className="text-gray-600">Стоимость курса</p>
+            {formats.length > 0 && (
+              <div className="mt-5">
+                <p className="mb-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">Выберите удобный формат</p>
+                <div className="space-y-2.5">
+                  {formats.map((format) => {
+                    const active = selectedFormat === format;
+                    return (
+                      <button
+                        key={format}
+                        type="button"
+                        onClick={() => setSelectedFormat(format)}
+                        className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition-colors ${
+                          active ? 'border-brand-600 bg-brand-50/60 ring-1 ring-brand-600' : 'border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                            active ? 'border-brand-700' : 'border-slate-300'
+                          }`}
+                        >
+                          {active && <span className="h-1.5 w-1.5 rounded-full bg-brand-700" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`block text-sm font-bold ${active ? 'text-brand-800' : 'text-slate-900'}`}>
+                            {COURSE_FORMATS[format].label}
+                          </span>
+                          <span className="block text-xs text-slate-500">{COURSE_FORMAT_DETAILS[format]}</span>
+                        </span>
+                        <span className={`material-symbols-outlined text-[22px] ${active ? 'text-brand-700' : 'text-slate-400'}`}>
+                          {COURSE_FORMATS[format].icon}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
+            )}
 
-                {enrolled ? (
-                  <div className="text-center">
-                    <div className="bg-green-100 text-green-800 px-4 py-3 rounded-lg mb-4">
-                      ✅ Вы записаны на курс
-                    </div>
-                    <button
-                      onClick={() => navigate('/profile')}
-                      className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors"
-                    >
-                      Перейти к обучению
-                    </button>
-                  </div>
-                ) : (
+            {course.schedule && (
+              <div className="mt-4 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <span className="material-symbols-outlined text-[20px] text-brand-700">calendar_month</span>
+                <div className="text-sm">
+                  <p className="text-xs text-slate-500">Ближайший поток</p>
+                  <p className="font-semibold text-slate-900">{course.schedule}</p>
+                </div>
+              </div>
+            )}
+
+            {orderStatus && (
+              <div className={`mt-5 flex items-start gap-3 rounded-xl border p-3.5 ${ORDER_STATUS[orderStatus].badge}`}>
+                <span className="material-symbols-outlined text-[20px]">{ORDER_STATUS[orderStatus].icon}</span>
+                <div className="text-sm">
+                  <p className="font-bold">{enrolled ? 'Вы записаны на курс' : ORDER_STATUS[orderStatus].label}</p>
+                  <p className="text-xs opacity-80">{ORDER_STATUS[orderStatus].hint}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="mt-5 space-y-2.5">
+              <button
+                type="button"
+                onClick={handleEnroll}
+                className={`flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-base font-semibold shadow-md transition-colors ${
+                  orderStatus && !enrolled
+                    ? 'border border-slate-200 bg-white text-slate-800 shadow-none hover:bg-slate-50'
+                    : enrolled
+                      ? 'bg-emerald-600 text-white shadow-emerald-600/20 hover:bg-emerald-700'
+                      : 'bg-brand-700 text-white shadow-brand-700/20 hover:bg-brand-800'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[20px]">{enrollIcon}</span>
+                {enrollLabel}
+              </button>
+              {!enrolled && (
+                <button
+                  type="button"
+                  onClick={() => openLeadModal({ title: 'Вопрос по курсу', subtitle: course.title, context: `Курс: ${course.title}`, source: 'course_detail_question' })}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+                >
+                  <span className="material-symbols-outlined text-[18px]">support_agent</span>
+                  Задать вопрос менеджеру
+                </button>
+              )}
+            </div>
+
+            <ul className="mt-6 space-y-2.5 border-t border-slate-100 pt-5 text-sm text-slate-600">
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-slate-400">description</span>
+                Для юридических лиц: договор и счёт на оплату
+              </li>
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-slate-400">credit_card</span>
+                Онлайн-оплата картой или безналичный расчёт
+              </li>
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-emerald-600">verified</span>
+                ТОО «ИнтерСерт Консалтинг ЦентрАзия»
+              </li>
+            </ul>
+          </div>
+        </aside>
+      </section>
+
+      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+        <div className="no-scrollbar flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5">
+          {tabs
+            .filter((tab) => tab.visible)
+            .map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
+                  activeTab === tab.key ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[20px]">{tab.icon}</span>
+                {tab.label}
+              </button>
+            ))}
+        </div>
+
+        <div className="mt-8">
+          {activeTab === 'program' && (
+            <>
+              <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Тематический план обучения ({materials.length}{' '}
+                    {pluralize(materials.length, ['модуль', 'модуля', 'модулей'])})
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Каждый модуль включает теоретическую базу и практические материалы для самостоятельной работы.
+                  </p>
+                </div>
+                {materials.length > 0 && (
                   <button
-                    onClick={handleEnroll}
-                    disabled={enrolling}
-                    className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    type="button"
+                    onClick={() => setOpenModules(allOpen ? [] : materials.map((item) => item.id))}
+                    className="text-sm font-semibold text-brand-700 hover:text-brand-800"
                   >
-                    {enrolling ? 'Записываемся...' : 'Записаться на курс'}
+                    {allOpen ? 'Свернуть все модули' : 'Развернуть все модули'}
                   </button>
                 )}
-
-                <div className="mt-6 pt-6 border-t">
-                  <h4 className="font-medium mb-3">Что включено:</h4>
-                  <ul className="space-y-2 text-sm text-gray-600">
-                    <li className="flex items-center">
-                      <span className="text-green-500 mr-2">✓</span>
-                      Доступ к материалам курса
-                    </li>
-                    <li className="flex items-center">
-                      <span className="text-green-500 mr-2">✓</span>
-                      Сертификат об окончании
-                    </li>
-                    <li className="flex items-center">
-                      <span className="text-green-500 mr-2">✓</span>
-                      Поддержка преподавателя
-                    </li>
-                    {course.zoom_link && (
-                      <li className="flex items-center">
-                        <span className="text-green-500 mr-2">✓</span>
-                        Онлайн-занятия
-                      </li>
-                    )}
-                  </ul>
-                </div>
-
-                {course.author && (
-                  <div className="mt-6 pt-6 border-t">
-                    <h4 className="font-medium mb-3">Преподаватель</h4>
-                    <div className="flex items-center">
-                      <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold">
-                        {course.author.first_name?.[0] || course.author.username[0].toUpperCase()}
-                      </div>
-                      <div className="ml-3">
-                        <p className="font-medium">
-                          {course.author.first_name && course.author.last_name
-                            ? `${course.author.first_name} ${course.author.last_name}`
-                            : course.author.username
-                          }
-                        </p>
-                        <p className="text-sm text-gray-500">Эксперт</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
-            </div>
-          </div>
+              {materials.length === 0 ? (
+                <EmptyState icon="menu_book" title="Программа курса скоро появится" />
+              ) : (
+                <div className="space-y-4">
+                  {materials.map((material, index) => {
+                    const open = openModules.includes(material.id);
+                    const type = MATERIAL_TYPES[material.type] ?? MATERIAL_TYPES.text;
+                    const details = stripHtml(material.description);
+                    return (
+                      <div key={material.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                        <button
+                          type="button"
+                          onClick={() => toggleModule(material.id)}
+                          className="flex w-full items-center gap-4 px-5 py-4 text-left"
+                        >
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-700 text-base font-bold text-white">
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              Модуль {index + 1}
+                              <span>·</span>
+                              <span className="material-symbols-outlined text-[14px]">{type.icon}</span>
+                              {type.label}
+                              {material.is_required ? null : <span className="normal-case">· дополнительно</span>}
+                            </span>
+                            <span className="mt-0.5 block text-base font-bold text-slate-900">{material.title}</span>
+                          </span>
+                          <span
+                            className={`material-symbols-outlined text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
+                          >
+                            expand_more
+                          </span>
+                        </button>
+                        {open && (
+                          <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-4 pl-20 text-sm leading-relaxed text-slate-600">
+                            {details || 'Материал модуля откроется в личном кабинете после записи на курс.'}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {tests.length > 0 && (
+                    <div className="flex items-center gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/50 px-5 py-4">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                        <span className="material-symbols-outlined">quiz</span>
+                      </span>
+                      <span className="text-base font-bold text-slate-900">Итоговое тестирование</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {activeTab === 'about' && (
+            <div className="rich-content rounded-2xl border border-slate-200 bg-white p-6 sm:p-8" dangerouslySetInnerHTML={{ __html: contentHtml }} />
+          )}
+          {activeTab === 'outcomes' && (
+            <div className="rich-content rounded-2xl border border-slate-200 bg-white p-6 sm:p-8" dangerouslySetInnerHTML={{ __html: outcomesHtml }} />
+          )}
+          {activeTab === 'requirements' && (
+            <div className="rich-content rounded-2xl border border-slate-200 bg-white p-6 sm:p-8" dangerouslySetInnerHTML={{ __html: requirementsHtml }} />
+          )}
         </div>
-      </div>
+      </section>
 
-      <AuthModal
-        isOpen={isOpen}
-        onClose={closeModal}
-        onSuccess={handleAuthSuccess}
-      />
+      {related.length > 0 && (
+        <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+          <div className="mb-6 flex items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Смежные направления квалификации</p>
+              <h2 className="mt-1 text-xl font-bold text-slate-900">Рекомендуемые курсы</h2>
+            </div>
+            <Link to={ROUTES.COURSES} className="flex items-center gap-1 text-sm font-semibold text-slate-700 hover:text-brand-700">
+              Все курсы
+              <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {related.map((item) => (
+              <CourseCard key={item.id} course={item} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <LeadRequestSection {...COURSE_LEAD} context={`Курс: ${course.title}`} />
+
     </div>
   );
 };

@@ -14,14 +14,14 @@ const Button: FC<ButtonProps> = ({ link, text, type, onClick }) => {
   let typeStyles = '';
   switch (type) {
     case 'primary':
-      typeStyles = 'bg-blue-600 hover:bg-blue-700 text-white';
+      typeStyles = 'bg-brand-700 hover:bg-brand-800 text-white';
       break;
     case 'secondary':
-      typeStyles = 'bg-gray-100 hover:bg-gray-200 text-gray-800';
+      typeStyles = 'bg-slate-100 hover:bg-slate-200 text-slate-800';
       break;
     case 'outline':
       typeStyles =
-        'bg-transparent border-2 border-white hover:bg-white hover:text-gray-900 text-white';
+        'bg-transparent border-2 border-white hover:bg-white hover:text-slate-900 text-white';
       break;
   }
 

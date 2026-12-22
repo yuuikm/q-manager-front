@@ -14,56 +14,16 @@ interface ChatMessage {
   isLeadSubmitted?: boolean;
 }
 
-// Friendly AI Robot SVG Avatar
 const RobotAvatar: React.FC<{ size?: number; className?: string }> = ({ size = 36, className = '' }) => (
   <div
     style={{ width: size, height: size }}
-    className={`relative flex items-center justify-center rounded-full bg-gradient-to-tr from-blue-600 via-indigo-600 to-sky-400 p-0.5 shadow-md flex-shrink-0 ${className}`}
+    className={`flex flex-shrink-0 items-center justify-center rounded-full bg-brand-700 text-white ${className}`}
   >
-    <div className="w-full h-full rounded-full bg-slate-900/40 backdrop-blur-xs flex items-center justify-center overflow-hidden">
-      <svg
-        viewBox="0 0 48 48"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="w-4/5 h-4/5 text-white"
-      >
-        {/* Antennas */}
-        <circle cx="24" cy="8" r="3" fill="#60A5FA" />
-        <path d="M24 11V16" stroke="#93C5FD" strokeWidth="2.5" strokeLinecap="round" />
-        
-        {/* Head */}
-        <rect x="10" y="15" width="28" height="22" rx="8" fill="#FFFFFF" />
-        <rect x="12" y="17" width="24" height="18" rx="6" fill="#1E293B" />
-        
-        {/* Visor / Screen */}
-        <rect x="14" y="20" width="20" height="12" rx="4" fill="#0F172A" />
-        
-        {/* Glowing Eyes */}
-        <circle cx="19" cy="25" r="2.5" fill="#38BDF8" className="animate-pulse" />
-        <circle cx="29" cy="25" r="2.5" fill="#38BDF8" className="animate-pulse" />
-
-        {/* Cheerful Mouth / Soundwave */}
-        <path
-          d="M21 29C22 30 23 30.5 24 30.5C25 30.5 26 30 27 29"
-          stroke="#38BDF8"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        />
-
-        {/* Ears / Headphone nubs */}
-        <rect x="7" y="21" width="3" height="8" rx="1.5" fill="#60A5FA" />
-        <rect x="38" y="21" width="3" height="8" rx="1.5" fill="#60A5FA" />
-
-        {/* Collar / Body accent */}
-        <path d="M17 39C17 37.5 19 36 24 36C29 36 31 37.5 31 39" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    </div>
-    {/* Online indicator */}
-    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 border-2 border-white rounded-full"></span>
+    <span className="material-symbols-outlined" style={{ fontSize: Math.round(size * 0.55) }}>
+      support_agent
+    </span>
   </div>
 );
-
-// Interactive In-Chat Lead Form
 const InlineLeadForm: React.FC<{
   initialQuestion: string;
   onSubmitSuccess: (data: { phone: string; question: string }) => void;
@@ -104,7 +64,7 @@ const InlineLeadForm: React.FC<{
   return (
     <form onSubmit={handleSubmit} className="mt-3 p-3.5 bg-white rounded-2xl border border-blue-200 shadow-sm space-y-2.5 text-xs text-slate-800">
       <div className="flex items-center gap-1.5 font-semibold text-blue-700 text-xs">
-        <span>📋</span>
+        <span className="material-symbols-outlined text-[16px]">contact_phone</span>
         <span>Оставьте контакты для связи</span>
       </div>
 
@@ -158,7 +118,7 @@ const InlineLeadForm: React.FC<{
       <button
         type="submit"
         disabled={submitting}
-        className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs shadow-md shadow-blue-500/20 active:scale-98 transition disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+        className="w-full py-2 px-3 rounded-xl bg-brand-700 hover:bg-brand-800 text-white font-semibold text-xs shadow-sm active:scale-98 transition disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
       >
         {submitting ? (
           <>
@@ -168,7 +128,7 @@ const InlineLeadForm: React.FC<{
         ) : (
           <>
             <span>Отправить вопрос менеджеру</span>
-            <span>🚀</span>
+            <span className="material-symbols-outlined text-[16px]">send</span>
           </>
         )}
       </button>
@@ -189,8 +149,6 @@ export const FaqBotWidget: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  // Auto-scroll chat to bottom
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
@@ -198,15 +156,11 @@ export const FaqBotWidget: React.FC = () => {
   useEffect(() => {
     scrollToBottom();
   }, [messages, isTyping]);
-
-  // Load FAQ tree
   const loadFaqs = async () => {
     try {
       setLoading(true);
       const data = await faqApi.getFaqs();
       setRootFaqs(data);
-
-      // Flatten tree for quick client-side matching
       const flat: FaqItem[] = [];
       const traverse = (items: FaqItem[]) => {
         items.forEach(item => {
@@ -219,8 +173,6 @@ export const FaqBotWidget: React.FC = () => {
       };
       traverse(data);
       setAllFaqsFlat(flat);
-
-      // Initialize welcome message
       initializeChat(data);
     } catch (err) {
       console.error('Error loading FAQ in bot widget:', err);
@@ -232,13 +184,11 @@ export const FaqBotWidget: React.FC = () => {
   useEffect(() => {
     loadFaqs();
   }, []);
-
-  // Initialize or reset chat to root questions
   const initializeChat = (roots: FaqItem[]) => {
     const welcomeMsg: ChatMessage = {
       id: 'welcome-' + Date.now(),
       sender: 'bot',
-      text: 'Здравствуйте! 👋 Я виртуальный помощник Q-Manager. Выберите тему из готовых вопросов или напишите свой собственный вопрос в поле внизу:',
+      text: 'Здравствуйте! Я помощник Q-Manager. Выберите тему из готовых вопросов или напишите свой собственный вопрос в поле внизу:',
       options: roots,
       showHomeButton: false,
       canGoBack: false,
@@ -248,8 +198,6 @@ export const FaqBotWidget: React.FC = () => {
     setCustomInput('');
     setMatchingSuggestions([]);
   };
-
-  // Reset to root (На главную)
   const handleGoHome = () => {
     setHistoryStack([]);
     setCustomInput('');
@@ -258,7 +206,7 @@ export const FaqBotWidget: React.FC = () => {
     const homeUserMsg: ChatMessage = {
       id: 'user-home-' + Date.now(),
       sender: 'user',
-      text: '🏠 На главную',
+      text: 'К списку тем',
     };
 
     setMessages(prev => [...prev, homeUserMsg]);
@@ -277,24 +225,20 @@ export const FaqBotWidget: React.FC = () => {
       setMessages(prev => [...prev, homeBotMsg]);
     }, 300);
   };
-
-  // Go back one step in the branch hierarchy
   const handleGoBack = () => {
     if (historyStack.length <= 1) {
       handleGoHome();
       return;
     }
-
-    // Pop current item, get previous
     const newStack = [...historyStack];
-    newStack.pop(); // remove current
+    newStack.pop();
     const previousItem = newStack[newStack.length - 1];
     setHistoryStack(newStack);
 
     const backUserMsg: ChatMessage = {
       id: 'user-back-' + Date.now(),
       sender: 'user',
-      text: '↩️ Назад',
+      text: 'Назад',
     };
 
     setMessages(prev => [...prev, backUserMsg]);
@@ -315,10 +259,7 @@ export const FaqBotWidget: React.FC = () => {
       setMessages(prev => [...prev, backBotMsg]);
     }, 300);
   };
-
-  // When a user selects a pre-made FAQ question
   const handleSelectQuestion = async (faq: FaqItem) => {
-    // 1. Add user message
     const userMsg: ChatMessage = {
       id: 'user-' + Date.now(),
       sender: 'user',
@@ -328,11 +269,7 @@ export const FaqBotWidget: React.FC = () => {
     setIsTyping(true);
     setCustomInput('');
     setMatchingSuggestions([]);
-
-    // Update history stack
     setHistoryStack(prev => [...prev, faq]);
-
-    // Check if item has children or fetch if needed
     let childOptions: FaqItem[] = faq.active_children || faq.all_active_children || [];
 
     if (childOptions.length === 0) {
@@ -345,8 +282,6 @@ export const FaqBotWidget: React.FC = () => {
         console.error('Could not fetch child questions:', e);
       }
     }
-
-    // 2. Add bot answer
     setTimeout(() => {
       setIsTyping(false);
       const botMsg: ChatMessage = {
@@ -361,8 +296,6 @@ export const FaqBotWidget: React.FC = () => {
       setMessages(prev => [...prev, botMsg]);
     }, 400);
   };
-
-  // Handle typing in custom input (filters matching questions)
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setCustomInput(val);
@@ -378,8 +311,6 @@ export const FaqBotWidget: React.FC = () => {
     );
     setMatchingSuggestions(matches.slice(0, 4));
   };
-
-  // Submit custom question typed by user -> opens in-chat lead form!
   const handleCustomQuestionSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const questionText = customInput.trim();
@@ -387,8 +318,6 @@ export const FaqBotWidget: React.FC = () => {
 
     setCustomInput('');
     setMatchingSuggestions([]);
-
-    // 1. User message bubble
     const userMsg: ChatMessage = {
       id: 'user-custom-' + Date.now(),
       sender: 'user',
@@ -396,8 +325,6 @@ export const FaqBotWidget: React.FC = () => {
     };
     setMessages(prev => [...prev, userMsg]);
     setIsTyping(true);
-
-    // 2. Bot response with lead form
     setTimeout(() => {
       setIsTyping(false);
       const formMsg: ChatMessage = {
@@ -412,13 +339,11 @@ export const FaqBotWidget: React.FC = () => {
       setMessages(prev => [...prev, formMsg]);
     }, 350);
   };
-
-  // Trigger lead form explicitly from button
   const handleOpenLeadFormDirectly = () => {
     const userMsg: ChatMessage = {
       id: 'user-req-manager-' + Date.now(),
       sender: 'user',
-      text: '💬 Задать свой вопрос менеджеру',
+      text: 'Задать свой вопрос менеджеру',
     };
     setMessages(prev => [...prev, userMsg]);
     setIsTyping(true);
@@ -437,8 +362,6 @@ export const FaqBotWidget: React.FC = () => {
       setMessages(prev => [...prev, formMsg]);
     }, 350);
   };
-
-  // When user successfully submits the lead form
   const handleLeadSuccess = (msgId: string, data: { phone: string; question: string }) => {
     setMessages(prev =>
       prev.map(m => (m.id === msgId ? { ...m, isLeadSubmitted: true } : m))
@@ -450,15 +373,13 @@ export const FaqBotWidget: React.FC = () => {
       const thankYouMsg: ChatMessage = {
         id: 'bot-thanks-' + Date.now(),
         sender: 'bot',
-        text: `Спасибо! Ваша заявка успешно отправлена. 🎉\n\nНаш менеджер свяжется с вами по номеру ${data.phone} в рабочее время и ответит на ваш вопрос:\n"${data.question}".`,
+        text: `Спасибо! Ваша заявка успешно отправлена.\n\nНаш менеджер свяжется с вами по номеру ${data.phone} в рабочее время и ответит на ваш вопрос:\n"${data.question}".`,
         showHomeButton: true,
         canGoBack: false,
       };
       setMessages(prev => [...prev, thankYouMsg]);
     }, 400);
   };
-
-  // Toggle open
   const toggleOpen = () => {
     setIsOpen(prev => {
       const next = !prev;
@@ -471,35 +392,27 @@ export const FaqBotWidget: React.FC = () => {
 
   return (
     <div className="fixed bottom-6 right-6 z-50 select-none font-sans">
-      {/* Floating trigger button */}
       {!isOpen && (
         <div className="relative group">
-          {/* Tooltip / Hint badge */}
           <div className="absolute right-full mr-3 top-1/2 -translate-y-1/2 whitespace-nowrap bg-slate-900 text-white text-xs font-medium py-1.5 px-3 rounded-full shadow-lg opacity-0 group-hover:opacity-100 transition-all duration-200 pointer-events-none hidden sm:flex items-center gap-1.5">
-            <span>💬 Задать вопрос помощнику Q-Manager</span>
+            <span>Задать вопрос специалисту</span>
           </div>
 
           <button
             type="button"
             onClick={toggleOpen}
-            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-blue-600 via-indigo-600 to-sky-500 text-white shadow-xl shadow-blue-500/35 hover:shadow-2xl hover:shadow-blue-500/50 hover:scale-108 active:scale-95 transition-all duration-300 flex items-center justify-center cursor-pointer relative overflow-hidden"
+            className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-brand-700 text-white shadow-xl shadow-brand-700/30 hover:bg-brand-800 hover:shadow-2xl active:scale-95 transition-all duration-300 flex items-center justify-center cursor-pointer relative overflow-hidden"
             aria-label="Открыть помощник Q-Manager"
           >
             <div className="relative flex items-center justify-center">
-              <RobotAvatar size={34} />
-              <div className="absolute -top-1.5 -right-2 bg-amber-400 text-slate-900 text-[11px] font-black w-5 h-5 rounded-full flex items-center justify-center shadow-md border-2 border-white animate-bounce">
-                ?
-              </div>
+              <span className="material-symbols-outlined text-[30px]">chat</span>
             </div>
           </button>
         </div>
       )}
-
-      {/* Chat Window */}
       {isOpen && (
         <div className="w-[360px] sm:w-[420px] max-w-[calc(100vw-32px)] h-[600px] max-h-[calc(100vh-80px)] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-          {/* Header */}
-          <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-800 text-white p-4 flex items-center justify-between shadow-md relative z-10">
+          <div className="bg-brand-800 text-white p-4 flex items-center justify-between shadow-md relative z-10">
             <div className="flex items-center gap-3">
               <RobotAvatar size={38} />
               <div>
@@ -508,7 +421,7 @@ export const FaqBotWidget: React.FC = () => {
                 </h3>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span className="text-[11px] text-blue-100 font-medium">Ответы и связь с менеджером</span>
+                  <span className="text-[11px] text-blue-100 font-medium">Ответим на вопросы по обучению</span>
                 </div>
               </div>
             </div>
@@ -520,7 +433,7 @@ export const FaqBotWidget: React.FC = () => {
                 title="Вернуться на главную ветку FAQ"
                 className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors text-sm cursor-pointer"
               >
-                🏠
+                <span className="material-symbols-outlined text-[18px]">home</span>
               </button>
 
               <button
@@ -529,12 +442,10 @@ export const FaqBotWidget: React.FC = () => {
                 title="Закрыть окно"
                 className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors text-base font-semibold cursor-pointer ml-1"
               >
-                ✕
+                <span className="material-symbols-outlined text-[18px]">close</span>
               </button>
             </div>
           </div>
-
-          {/* Chat Messages Body */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gradient-to-b from-slate-50/60 to-white">
             {loading ? (
               <div className="flex flex-col items-center justify-center h-full text-gray-400 gap-2">
@@ -550,7 +461,6 @@ export const FaqBotWidget: React.FC = () => {
                       msg.sender === 'user' ? 'items-end' : 'items-start'
                     } animate-in fade-in slide-in-from-bottom-2 duration-200`}
                   >
-                    {/* Message bubble */}
                     <div
                       className={`flex items-start gap-2 max-w-[88%] ${
                         msg.sender === 'user' ? 'flex-row-reverse' : 'flex-row'
@@ -568,8 +478,6 @@ export const FaqBotWidget: React.FC = () => {
                         <p className="whitespace-pre-wrap">{msg.text}</p>
                       </div>
                     </div>
-
-                    {/* Inline Lead Form (if bot message requires lead input) */}
                     {msg.sender === 'bot' && msg.isLeadForm && !msg.isLeadSubmitted && (
                       <div className="pl-9 pr-1 w-full">
                         <InlineLeadForm
@@ -578,8 +486,6 @@ export const FaqBotWidget: React.FC = () => {
                         />
                       </div>
                     )}
-
-                    {/* Interactive question branches / options */}
                     {msg.sender === 'bot' && msg.options && msg.options.length > 0 && (
                       <div className="mt-3 pl-9 pr-1 w-full space-y-1.5">
                         <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
@@ -601,14 +507,12 @@ export const FaqBotWidget: React.FC = () => {
                           >
                             <span className="group-hover:text-blue-700">{option.question}</span>
                             <span className="text-blue-400 group-hover:text-blue-600 font-bold transition-transform group-hover:translate-x-0.5">
-                              →
+                              <span className="material-symbols-outlined text-[16px]">chevron_right</span>
                             </span>
                           </button>
                         ))}
                       </div>
                     )}
-
-                    {/* Navigation bar below answer */}
                     {msg.sender === 'bot' && !msg.isLeadForm && (msg.showHomeButton || msg.canGoBack) && (
                       <div className="mt-2.5 pl-9 flex flex-wrap items-center gap-1.5">
                         {msg.canGoBack && (
@@ -617,7 +521,7 @@ export const FaqBotWidget: React.FC = () => {
                             onClick={handleGoBack}
                             className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition flex items-center gap-1 cursor-pointer"
                           >
-                            <span>↩️</span>
+                            <span className="material-symbols-outlined text-[14px]">undo</span>
                             <span>Назад</span>
                           </button>
                         )}
@@ -627,7 +531,7 @@ export const FaqBotWidget: React.FC = () => {
                             onClick={handleGoHome}
                             className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 transition flex items-center gap-1 cursor-pointer font-semibold"
                           >
-                            <span>🏠</span>
+                            <span className="material-symbols-outlined text-[14px]">home</span>
                             <span>На главную</span>
                           </button>
                         )}
@@ -636,15 +540,13 @@ export const FaqBotWidget: React.FC = () => {
                           onClick={handleOpenLeadFormDirectly}
                           className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition flex items-center gap-1 cursor-pointer ml-auto"
                         >
-                          <span>💬</span>
+                          <span className="material-symbols-outlined text-[14px]">chat</span>
                           <span>Задать свой вопрос</span>
                         </button>
                       </div>
                     )}
                   </div>
                 ))}
-
-                {/* Typing animation indicator */}
                 {isTyping && (
                   <div className="flex items-center gap-2 pl-1 animate-in fade-in duration-150">
                     <RobotAvatar size={28} />
@@ -660,12 +562,10 @@ export const FaqBotWidget: React.FC = () => {
               </>
             )}
           </div>
-
-          {/* Quick matching FAQ suggestions popup (if user is typing a query) */}
           {matchingSuggestions.length > 0 && (
             <div className="bg-amber-50/90 border-t border-b border-amber-200/80 px-3 py-2 text-xs space-y-1.5 shadow-sm">
               <div className="flex items-center justify-between text-[11px] font-semibold text-amber-900">
-                <span>💡 Возможно, вы ищете ответ на:</span>
+                <span className="flex items-center gap-1"><span className="material-symbols-outlined text-[14px]">lightbulb</span>Возможно, вы ищете ответ на:</span>
                 <button
                   type="button"
                   onClick={() => setMatchingSuggestions([])}
@@ -683,14 +583,12 @@ export const FaqBotWidget: React.FC = () => {
                     className="w-full text-left px-2 py-1 rounded-md bg-white border border-amber-200/70 hover:bg-amber-100/50 text-slate-800 text-[11px] font-medium flex items-center justify-between gap-1 transition cursor-pointer"
                   >
                     <span className="truncate">{item.question}</span>
-                    <span className="text-amber-600 font-bold">→</span>
+                    <span className="text-amber-600"><span className="material-symbols-outlined text-[14px]">chevron_right</span></span>
                   </button>
                 ))}
               </div>
             </div>
           )}
-
-          {/* Bottom Custom Question Input Form */}
           <form
             onSubmit={handleCustomQuestionSubmit}
             className="p-3 bg-white border-t border-slate-200/80 flex items-center gap-2"
@@ -713,7 +611,7 @@ export const FaqBotWidget: React.FC = () => {
                   }}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
                 >
-                  ✕
+                  <span className="material-symbols-outlined text-[14px]">close</span>
                 </button>
               )}
             </div>

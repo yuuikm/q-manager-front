@@ -1,9 +1,11 @@
+import { createPortal } from 'react-dom';
 import { type FC, useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from 'store/hooks';
 import { logout, getCurrentUser, checkAuth } from 'store/authSlice';
 import { ROUTES } from 'constants/routes';
 import AuthModal from 'components/shared/AuthModal';
+import { useLeadModal } from 'components/shared/LeadModal';
 import {
   HEADER_NAV_ITEMS,
   HEADER_PHONE,
@@ -19,6 +21,7 @@ const Header: FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isAuthenticated } = useAppSelector((state: any) => state.auth);
+  const { openLeadModal } = useLeadModal();
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [showProfileDropdown, setShowProfileDropdown] = useState(false);
@@ -35,6 +38,12 @@ const Header: FC = () => {
       dispatch(getCurrentUser());
     }
   }, [dispatch]);
+
+  useEffect(() => {
+    const openAuthModal = () => setIsAuthModalOpen(true);
+    window.addEventListener('showAuthModal', openAuthModal);
+    return () => window.removeEventListener('showAuthModal', openAuthModal);
+  }, []);
 
   // Close profile dropdown on outside click
   useEffect(() => {
@@ -104,16 +113,9 @@ const Header: FC = () => {
     navigate(child.path);
   };
 
-  const scrollToCallback = () => {
+  const openRequest = () => {
     setIsMobileMenuOpen(false);
-    if (location.pathname === ROUTES.HOME) {
-      const el = document.getElementById('callback-block');
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth' });
-        return;
-      }
-    }
-    navigate('/#callback-block');
+    openLeadModal({ source: 'header' });
   };
 
   return (
@@ -230,7 +232,7 @@ const Header: FC = () => {
           <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <div className="hidden sm:flex items-center gap-2">
               {/* Auth Button or Profile Dropdown */}
-              {isAuthenticated && user ? (
+              {isAuthenticated ? (
                 <div className="relative" ref={profileRef}>
                   <button
                     type="button"
@@ -240,7 +242,7 @@ const Header: FC = () => {
                     <span className="material-symbols-outlined text-[18px] text-brand-700">
                       account_circle
                     </span>
-                    <span className="max-w-[120px] truncate">{user.username || 'Профиль'}</span>
+                    <span className="hidden max-w-[110px] truncate xl:inline">{user?.first_name || user?.username || 'Профиль'}</span>
                     <span className="material-symbols-outlined text-[16px] text-slate-400">
                       expand_more
                     </span>
@@ -287,7 +289,7 @@ const Header: FC = () => {
               {/* Leave Request Button */}
               <button
                 type="button"
-                onClick={scrollToCallback}
+                onClick={openRequest}
                 className="inline-flex items-center justify-center px-3.5 py-2 bg-brand-700 text-white rounded-lg text-xs lg:text-sm font-semibold hover:bg-brand-800 transition-colors shadow-sm"
               >
                 <span>Оставить заявку</span>
@@ -308,21 +310,22 @@ const Header: FC = () => {
           </div>
         </div>
 
-        {/* Mobile Drawer Overlay */}
+      </header>
+
+      {createPortal(
+        <>
         {isMobileMenuOpen && (
           <div
-            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm lg:hidden transition-opacity"
+            className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm lg:hidden transition-opacity"
             onClick={() => setIsMobileMenuOpen(false)}
           />
         )}
 
-        {/* Mobile Drawer Slide-Over */}
         <div
-          className={`fixed top-0 right-0 z-50 h-full w-80 max-w-[85vw] bg-white shadow-2xl border-l border-slate-200 lg:hidden flex flex-col justify-between overflow-y-auto transform transition-transform duration-300 ease-in-out ${
-            isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'
+          className={`fixed top-0 right-0 z-[60] h-dvh w-80 max-w-[85vw] bg-white shadow-2xl border-l border-slate-200 lg:hidden flex flex-col justify-between overflow-y-auto transform transition-transform duration-300 ease-in-out ${
+            isMobileMenuOpen ? 'visible translate-x-0' : 'invisible translate-x-full pointer-events-none'
           }`}
         >
-          {/* Drawer Top Header without subtitle */}
           <div className="p-5 border-b border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-brand-700 flex items-center justify-center text-white shrink-0">
@@ -342,9 +345,7 @@ const Header: FC = () => {
             </button>
           </div>
 
-          {/* Drawer Nav Links Body */}
           <div className="p-5 space-y-4 flex-1 overflow-y-auto text-sm">
-            {/* Nav Items */}
             {HEADER_NAV_ITEMS.map((item) => {
               const hasChildren = item.children && item.children.length > 0;
               const isExpanded = activeDropdown === item.id;
@@ -405,7 +406,6 @@ const Header: FC = () => {
               );
             })}
 
-            {/* Company Info Footer in Drawer */}
             <div className="pt-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
               <p className="font-semibold text-slate-800">{HEADER_COMPANY_INFO.company}</p>
               <p>{HEADER_COMPANY_INFO.address}</p>
@@ -416,13 +416,12 @@ const Header: FC = () => {
             </div>
           </div>
 
-          {/* Drawer Bottom Actions */}
           <div className="p-5 border-t border-slate-200 bg-slate-50 space-y-2">
-            {isAuthenticated && user ? (
+            {isAuthenticated ? (
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 px-1 py-1 text-slate-800 text-xs font-semibold">
                   <span className="material-symbols-outlined text-[18px] text-brand-700">account_circle</span>
-                  <span>{user.username || 'Профиль'}</span>
+                  <span>{user?.username || 'Профиль'}</span>
                 </div>
                 <Link
                   to={ROUTES.PROFILE}
@@ -458,7 +457,7 @@ const Header: FC = () => {
 
             <button
               type="button"
-              onClick={scrollToCallback}
+              onClick={openRequest}
               className="w-full flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-800 transition-colors shadow-sm"
             >
               <span className="material-symbols-outlined text-[18px]">send</span>
@@ -466,7 +465,9 @@ const Header: FC = () => {
             </button>
           </div>
         </div>
-      </header>
+        </>,
+        document.body,
+      )}
 
       {/* Auth Modal Popup */}
       <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />

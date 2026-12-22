@@ -32,7 +32,7 @@ const FormWrapper: React.FC<FormProps> = ({
             <div key={name} className="space-y-2">
               <label 
                 htmlFor={name} 
-                className="block text-sm font-medium text-gray-700"
+                className="block text-sm font-medium text-slate-700"
               >
                 {label}
               </label>
@@ -44,10 +44,10 @@ const FormWrapper: React.FC<FormProps> = ({
                   placeholder={placeholder}
                   className={`
                     w-full px-4 py-3 border rounded-lg transition-all duration-200 resize-vertical
-                    focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
+                    focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent
                     ${errors[name] && touched[name] 
                       ? 'border-red-300 bg-red-50' 
-                      : 'border-gray-300 hover:border-gray-400'
+                      : 'border-slate-300 hover:border-slate-400'
                     }
                   `}
                 />
@@ -58,10 +58,10 @@ const FormWrapper: React.FC<FormProps> = ({
                   placeholder={placeholder}
                   className={`
                     w-full px-4 py-3 border rounded-lg transition-all duration-200
-                    focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
+                    focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent
                     ${errors[name] && touched[name] 
                       ? 'border-red-300 bg-red-50' 
-                      : 'border-gray-300 hover:border-gray-400'
+                      : 'border-slate-300 hover:border-slate-400'
                     }
                   `}
                 />
@@ -89,10 +89,10 @@ const FormWrapper: React.FC<FormProps> = ({
             className={`
               w-full flex justify-center py-3 px-4 border border-transparent rounded-lg
               text-sm font-medium text-white transition-all duration-200
-              focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500
+              focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-500
               ${isSubmitting 
-                ? 'bg-indigo-400 cursor-not-allowed' 
-                : 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 shadow-lg hover:shadow-xl'
+                ? 'bg-brand-400 cursor-not-allowed' 
+                : 'bg-brand-700 hover:bg-brand-800 active:bg-brand-800 shadow-lg hover:shadow-xl'
               }
             `}
           >

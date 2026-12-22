@@ -1,10 +1,8 @@
 import { type FC, useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { newsAPI } from 'api/news';
-import {
-  NEWS_SECTION_HEADER,
-  FALLBACK_NEWS,
-} from './config';
+import { NEWS_SECTION_HEADER } from './config';
+import { formatDate, stripHtml } from 'utils/format';
 
 interface DisplayNewsCard {
   id: number;
@@ -22,31 +20,18 @@ const News: FC = () => {
     const fetchNews = async () => {
       try {
         setLoading(true);
-        const response = await newsAPI.getNews({
-          featured: true,
-          page: 1,
-        });
+        const response = await newsAPI.getNews({ per_page: 3 });
 
-        if (response.data && response.data.length > 0) {
-          const mapped: DisplayNewsCard[] = response.data.slice(0, 3).map((item) => ({
+        setNews(
+          (response.data ?? []).slice(0, 3).map((item) => ({
             id: item.id,
-            date: item.published_at
-              ? new Date(item.published_at).toLocaleDateString('ru-RU', {
-                  day: 'numeric',
-                  month: 'long',
-                  year: 'numeric',
-                })
-              : 'Недавно',
+            date: formatDate(item.published_at || item.created_at),
             title: item.title,
-            description: item.description || 'Актуальные изменения в области стандартизации и сертификации в Казахстане.',
-          }));
-          setNews(mapped);
-        } else {
-          setNews(FALLBACK_NEWS);
-        }
-      } catch (err) {
-        console.error('Error fetching news:', err);
-        setNews(FALLBACK_NEWS);
+            description: stripHtml(item.description || item.content),
+          })),
+        );
+      } catch {
+        setNews([]);
       } finally {
         setLoading(false);
       }
@@ -55,10 +40,11 @@ const News: FC = () => {
     fetchNews();
   }, []);
 
+  if (!loading && news.length === 0) return null;
+
   return (
     <section className="py-14 bg-white border-b border-slate-200" id="news">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-brand-700">
@@ -79,7 +65,6 @@ const News: FC = () => {
           </Link>
         </div>
 
-        {/* 3 News Grid */}
         {loading ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {[1, 2, 3].map((n) => (

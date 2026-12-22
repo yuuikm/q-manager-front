@@ -1,193 +1,177 @@
-import { type FC, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { coursesAPI, type Course } from 'api/courses';
-import ContentCard, { type ContentCardData } from 'components/shared/ContentCard';
-import { COURSE_TITLES, COURSE_DESCRIPTIONS } from 'constants/courses';
+import { type FC, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { coursesAPI, type Course, type CourseCategory } from 'api/courses';
+import CourseCard from 'components/cards/CourseCard';
+import LeadRequestSection from 'components/shared/LeadRequestSection';
+import DarkHero, { ActiveFilterChip, HeroSearch, HeroStatCard } from 'components/ui/DarkHero';
+import Pagination from 'components/ui/Pagination';
+import { CardSkeletonGrid, EmptyState, ErrorState } from 'components/ui/StateBlocks';
+import { COURSE_DESCRIPTIONS, COURSE_TITLES } from 'constants/courses';
+import { ROUTES } from 'constants/routes';
+import { pluralize } from 'utils/format';
+import { COURSES_LEAD } from './config';
 
 interface CoursesProps {
   type?: 'online' | 'offline' | 'self_learning';
 }
 
 const Courses: FC<CoursesProps> = ({ type }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const category = searchParams.get('category') || '';
+  const search = searchParams.get('q') || '';
+  const page = Number(searchParams.get('page') || 1);
+
+  const [searchInput, setSearchInput] = useState(search);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [categories, setCategories] = useState<CourseCategory[]>([]);
+  const [total, setTotal] = useState(0);
+  const [lastPage, setLastPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const navigate = useNavigate();
-
-  // Reset page when type changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [type]);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    const fetchCourses = async () => {
-      try {
-        setLoading(true);
-        const response = await coursesAPI.getCourses({ 
-          page: currentPage,
-          ...(type ? { type } : {})
-        });
-        setCourses(response.data);
-        setTotalPages(response.last_page);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Ошибка загрузки курсов');
-      } finally {
-        setLoading(false);
-      }
+    coursesAPI.getCourseCategories().then(setCategories).catch(() => setCategories([]));
+  }, []);
+
+  useEffect(() => setSearchInput(search), [search]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    coursesAPI
+      .getCourses({ page, category: category || undefined, search: search || undefined, ...(type ? { type } : {}) })
+      .then((response) => {
+        if (cancelled) return;
+        setCourses(response.data ?? []);
+        setLastPage(response.last_page || 1);
+        setTotal(response.total ?? 0);
+      })
+      .catch((err: Error) => !cancelled && setError(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
     };
+  }, [page, category, search, type, reloadKey]);
 
-    fetchCourses();
-  }, [currentPage, type]);
-
-  const pageTitle = type ? COURSE_TITLES[type] : COURSE_TITLES.default;
-  const pageDescription = type ? COURSE_DESCRIPTIONS[type] : COURSE_DESCRIPTIONS.default;
-
-  const handleViewDetails = (item: ContentCardData) => {
-    navigate(`/courses/${item.id}`);
+  const updateParams = (next: Record<string, string | number | undefined>) => {
+    const params = new URLSearchParams(searchParams);
+    Object.entries(next).forEach(([key, value]) => {
+      if (!value || (key === 'page' && value === 1)) params.delete(key);
+      else params.set(key, String(value));
+    });
+    setSearchParams(params);
   };
 
-  const handlePageChange = (page: number) => {
-    setCurrentPage(page);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const title = type ? COURSE_TITLES[type] : 'Каталог курсов и программ обучения';
+  const description = type ? COURSE_DESCRIPTIONS[type] : COURSE_DESCRIPTIONS.default;
 
-  if (loading && courses.length === 0) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-6xl mx-auto">
-            <h1 className="text-3xl font-bold text-center mb-12">{pageTitle}</h1>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-              {[...Array(8)].map((_, index) => (
-                <div key={index} className="bg-gray-200 animate-pulse rounded-lg h-64"></div>
+  return (
+    <div className="bg-[#F8FAFC]">
+      <DarkHero
+        breadcrumbs={type ? [{ label: 'Обучение', to: ROUTES.COURSES }, { label: title }] : [{ label: 'Обучение' }]}
+        tag="Обучение и сертификация специалистов"
+        tagIcon="school"
+        title={title}
+        subtitle={description?.subtitle}
+        aside={
+          <div className="space-y-3">
+            <HeroStatCard
+              icon="school"
+              title={`${total} ${pluralize(total, ['программа', 'программы', 'программ'])}`}
+              caption="Онлайн, очно и дистанционно"
+            />
+            <HeroStatCard
+              icon="qr_code_2"
+              tone="emerald"
+              title={`${categories.length} ${pluralize(categories.length, ['направление', 'направления', 'направлений'])}`}
+              caption="Именной сертификат с QR-проверкой"
+            />
+          </div>
+        }
+      >
+        <HeroSearch
+          value={searchInput}
+          onChange={setSearchInput}
+          onSubmit={() => updateParams({ q: searchInput.trim(), page: 1 })}
+          placeholder="Поиск курса по названию или стандарту (например: ISO 22000, внутренний аудитор)"
+          buttonLabel="Найти курс"
+        />
+      </DarkHero>
+
+      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">
+              Программы обучения
+              {!loading && <span className="ml-2 text-base font-medium text-slate-400">{total}</span>}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {search ? `Результаты поиска по запросу «${search}»` : 'По итогам обучения выдаётся именной сертификат'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {category && <ActiveFilterChip label={category} onClear={() => updateParams({ category: undefined, page: 1 })} />}
+            {search && <ActiveFilterChip label={`«${search}»`} onClear={() => updateParams({ q: undefined, page: 1 })} />}
+          </div>
+        </div>
+
+        {loading ? (
+          <CardSkeletonGrid itemClassName="h-[26rem]" />
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => setReloadKey((key) => key + 1)} />
+        ) : courses.length === 0 ? (
+          <EmptyState
+            icon="school"
+            title="Курсы не найдены"
+            description="Измените запрос или оставьте заявку, и мы подберём программу под ваши задачи."
+          />
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {courses.map((course) => (
+                <CourseCard key={course.id} course={course} />
+              ))}
+            </div>
+            <Pagination currentPage={page} totalPages={lastPage} onPageChange={(next) => updateParams({ page: next })} />
+          </>
+        )}
+
+        {description?.sections && description.sections.length > 0 && (
+          <div className="mt-16 border-t border-slate-200 pt-12">
+            <div className="mb-8">
+              <span className="text-xs font-bold uppercase tracking-wider text-brand-700">О формате</span>
+              <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Как проходит обучение</h2>
+            </div>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {description.sections.map((section) => (
+                <div key={section.title} className="rounded-2xl border border-slate-200 bg-white p-6">
+                  <h3 className="mb-3 text-lg font-bold text-slate-900">{section.title}</h3>
+                  {section.content && <p className="text-sm leading-relaxed text-slate-600">{section.content}</p>}
+                  {section.list && (
+                    <ul className="space-y-3">
+                      {section.list.map((item) => (
+                        <li key={item.text} className="flex gap-3 text-sm leading-relaxed text-slate-600">
+                          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px] text-brand-600">
+                            {item.icon || 'check'}
+                          </span>
+                          <span>
+                            {item.label && <strong className="mr-1 font-semibold text-slate-900">{item.label}:</strong>}
+                            {item.text}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               ))}
             </div>
           </div>
-        </div>
-      </div>
-    );
-  }
+        )}
+      </section>
 
-  if (error) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-6xl mx-auto">
-            <h1 className="text-3xl font-bold text-center mb-12">{pageTitle}</h1>
-            <div className="text-center text-red-600">
-              <p>{error}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-6xl mx-auto">
-          <div className="mb-12">
-            <div className="text-center">
-              <h1 className="text-4xl font-extrabold mb-6 text-gray-900">{pageTitle}</h1>
-              {pageDescription.subtitle && (
-                <p className="text-gray-600 max-w-2xl mx-auto text-lg leading-relaxed">
-                  {pageDescription.subtitle}
-                </p>
-              )}
-            </div>
-            
-            {pageDescription.sections && pageDescription.sections.length > 0 && (
-              <div className="mt-12 grid grid-cols-1 md:grid-cols-2 gap-8 relative z-10">
-                {pageDescription.sections.map((section, idx) => (
-                  <div key={idx} className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow">
-                    <h3 className="text-xl font-bold mb-4 text-gray-900">{section.title}</h3>
-                    {section.content && (
-                      <p className="text-gray-600 leading-relaxed mb-4">{section.content}</p>
-                    )}
-                    {section.list && (
-                      <ul className="space-y-4">
-                        {section.list.map((item, idxi) => (
-                          <li key={idxi} className="flex flex-start">
-                            <span className="mr-3 mt-0.5 text-blue-600">{item.icon || (
-                              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
-                              </svg>
-                            )}</span>
-                            <span className="text-gray-600">
-                              {item.label && <strong className="font-semibold text-gray-900 mr-1">{item.label}:</strong>}
-                              {item.text}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-            {courses.map((course) => (
-              <ContentCard
-                key={course.id}
-                item={course as ContentCardData}
-                type="course"
-                onViewDetails={handleViewDetails}
-              />
-            ))}
-          </div>
-
-          {courses.length === 0 && (
-            <div className="text-center py-12">
-              <p className="text-gray-500 text-lg">Курсы пока не добавлены</p>
-            </div>
-          )}
-
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex justify-center mt-12">
-              <div className="flex space-x-2">
-                <button
-                  onClick={() => handlePageChange(currentPage - 1)}
-                  disabled={currentPage === 1}
-                  className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-                >
-                  Назад
-                </button>
-                
-                {[...Array(totalPages)].map((_, index) => {
-                  const page = index + 1;
-                  return (
-                    <button
-                      key={page}
-                      onClick={() => handlePageChange(page)}
-                      className={`px-4 py-2 border rounded-lg ${
-                        currentPage === page
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'border-gray-300 hover:bg-gray-50'
-                      }`}
-                    >
-                      {page}
-                    </button>
-                  );
-                })}
-                
-                <button
-                  onClick={() => handlePageChange(currentPage + 1)}
-                  disabled={currentPage === totalPages}
-                  className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-                >
-                  Вперед
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+      <LeadRequestSection {...COURSES_LEAD} />
     </div>
   );
 };

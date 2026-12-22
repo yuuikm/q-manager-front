@@ -62,7 +62,7 @@ export const HEADER_NAV_ITEMS: HeaderNavItem[] = [
         description: 'Круглосуточный доступ к материалам',
       },
       {
-        label: 'Каталог всех 34 курсов',
+        label: 'Каталог всех курсов',
         path: ROUTES.COURSES,
         icon: 'arrow_forward',
         isDividerAbove: true,
@@ -116,7 +116,7 @@ export const HEADER_NAV_ITEMS: HeaderNavItem[] = [
 ];
 
 export const PROFILE_MENU_ITEMS = [
-  { label: 'Мои документы', path: ROUTES.DOCUMENTS, icon: 'description' },
-  { label: 'Мои курсы', path: ROUTES.COURSES, icon: 'school' },
+  { label: 'Мои документы', path: `${ROUTES.PROFILE}?tab=documents`, icon: 'description' },
+  { label: 'Мои курсы', path: `${ROUTES.PROFILE}?tab=courses`, icon: 'school' },
   { label: 'Профиль', path: ROUTES.PROFILE, icon: 'account_circle' },
 ];

@@ -59,7 +59,7 @@ const EFQMConsultation: FC = () => {
 
   const contactInfo = {
     phone: '+7 (727) 274-93-92',
-    email: 'efqm@q-manager.kz',
+    email: 'info@standard.kz',
     address: '050008, г.Алматы, ул.Байзакова, 299'
   };
 

@@ -93,7 +93,6 @@ const AuthModal: FC<AuthModalProps> = ({ isOpen, onClose, onSuccess, initialTab 
       }}
     >
       <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-7 relative border border-slate-200">
-        {/* Close Button */}
         <button
           type="button"
           aria-label="Закрыть"
@@ -102,8 +101,6 @@ const AuthModal: FC<AuthModalProps> = ({ isOpen, onClose, onSuccess, initialTab 
         >
           <span className="material-symbols-outlined text-[20px]">close</span>
         </button>
-
-        {/* Modal Header */}
         <div className="flex items-center gap-2.5 mb-4">
           <div className="w-8 h-8 rounded-lg bg-brand-700 flex items-center justify-center text-white shrink-0 shadow-sm">
             <span className="material-symbols-outlined text-[18px]">verified</span>
@@ -112,8 +109,6 @@ const AuthModal: FC<AuthModalProps> = ({ isOpen, onClose, onSuccess, initialTab 
             <h3 className="text-base font-bold text-slate-900 leading-tight">Личный кабинет Q-Manager</h3>
           </div>
         </div>
-
-        {/* Tab Switcher */}
         <div className="flex bg-slate-100 p-1 rounded-lg mb-5 text-xs font-semibold">
           <button
             type="button"
@@ -146,16 +141,12 @@ const AuthModal: FC<AuthModalProps> = ({ isOpen, onClose, onSuccess, initialTab 
             Регистрация
           </button>
         </div>
-
-        {/* Error Alert */}
         {(error || formError) && (
           <div className="mb-4 p-2.5 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-xs text-red-700">
             <span className="material-symbols-outlined text-red-500 text-[18px] shrink-0">error</span>
             <span>{formError || error}</span>
           </div>
         )}
-
-        {/* Login Form */}
         {activeTab === 'login' && (
           <form onSubmit={handleLoginSubmit} className="space-y-3.5">
             <div>
@@ -217,8 +208,6 @@ const AuthModal: FC<AuthModalProps> = ({ isOpen, onClose, onSuccess, initialTab 
             </button>
           </form>
         )}
-
-        {/* Register Form */}
         {activeTab === 'register' && (
           <form onSubmit={handleRegisterSubmit} className="space-y-3">
             <div>

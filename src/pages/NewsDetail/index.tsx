@@ -1,232 +1,142 @@
 import { type FC, useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { newsAPI, type NewsItem } from 'api/news';
-import { BASE_URL } from 'constants/endpoints.ts';
+import { ROUTES, routeHelpers } from 'constants/routes';
+import { PageLoader, EmptyState } from 'components/ui/StateBlocks';
+import Breadcrumbs from 'components/ui/Breadcrumbs';
+import { formatDate, storageUrl, youtubeEmbedUrl } from 'utils/format';
 
 const NewsDetail: FC = () => {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const [news, setNews] = useState<NewsItem | null>(null);
+  const [latest, setLatest] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchNews = async () => {
-      if (!id) return;
-      
-      try {
-        setLoading(true);
-        const newsItem = await newsAPI.getNewsItem(parseInt(id));
-        setNews(newsItem);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Ошибка загрузки новости');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchNews();
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    newsAPI
+      .getNewsItem(Number(id))
+      .then(setNews)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Ошибка загрузки новости'))
+      .finally(() => setLoading(false));
+    newsAPI
+      .getNews({ per_page: 4, exclude: Number(id) })
+      .then((response) => setLatest((response.data ?? []).filter((item) => item.id !== Number(id)).slice(0, 4)))
+      .catch(() => setLatest([]));
+    window.scrollTo({ top: 0 });
   }, [id]);
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('ru-RU', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  // Convert YouTube URL to embed URL
-  const getYouTubeEmbedUrl = (url: string): string => {
-    if (!url) return '';
-
-    try {
-      const parsedUrl = new URL(url);
-      const hostname = parsedUrl.hostname.replace('www.', '');
-      let videoId: string | null = null;
-
-      if (hostname === 'youtu.be') {
-        videoId = parsedUrl.pathname.split('/')[1] || null;
-      } else if (hostname.endsWith('youtube.com')) {
-        const path = parsedUrl.pathname;
-
-        if (path.startsWith('/watch')) {
-          videoId = parsedUrl.searchParams.get('v');
-        } else if (path.startsWith('/embed/')) {
-          videoId = path.split('/embed/')[1]?.split('/')[0] || null;
-        } else if (path.startsWith('/shorts/')) {
-          videoId = path.split('/shorts/')[1]?.split('/')[0] || null;
-        } else {
-          // Fallback for /v/, /u/ etc.
-          const regExp = /^.*(\/v\/|\/u\/\w\/)([^#&?]*).*/;
-          const match = url.match(regExp);
-          videoId = match && match[2] ? match[2] : null;
-        }
-      }
-
-      if (videoId && videoId.length === 11) {
-        return `https://www.youtube.com/embed/${videoId}`;
-      }
-
-      // Already an embed link
-      if (url.includes('youtube.com/embed/')) {
-        return url;
-      }
-    } catch (error) {
-      // Ignore parsing errors, fall back to original URL
-    }
-
-    return url;
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-4xl mx-auto">
-            <div className="bg-white rounded-lg shadow-md p-8">
-              <div className="animate-pulse">
-                <div className="h-8 bg-gray-200 rounded mb-4"></div>
-                <div className="h-4 bg-gray-200 rounded mb-2"></div>
-                <div className="h-4 bg-gray-200 rounded mb-8"></div>
-                <div className="h-64 bg-gray-200 rounded mb-8"></div>
-                <div className="space-y-2">
-                  <div className="h-4 bg-gray-200 rounded"></div>
-                  <div className="h-4 bg-gray-200 rounded"></div>
-                  <div className="h-4 bg-gray-200 rounded"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader />;
 
   if (error || !news) {
     return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-4xl mx-auto">
-            <div className="bg-white rounded-lg shadow-md p-8 text-center">
-              <h1 className="text-2xl font-bold text-red-600 mb-4">
-                {error || 'Новость не найдена'}
-              </h1>
-              <button
-                onClick={() => navigate('/')}
-                className="bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                Вернуться на главную
-              </button>
-            </div>
-          </div>
-        </div>
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <EmptyState
+          icon="newspaper"
+          title="Новость не найдена"
+          description={error ?? 'Возможно, она была удалена или ещё не опубликована.'}
+          action={
+            <Link to={ROUTES.NEWS} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">
+              Все новости
+            </Link>
+          }
+        />
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto">
-          {/* Back button */}
-          <button
-            onClick={() => navigate(-1)}
-            className="mb-6 text-blue-600 hover:text-blue-800 font-medium flex items-center"
-          >
-            ← Назад
-          </button>
+  const video = youtubeEmbedUrl(news.video_link);
+  const image = storageUrl(news.image_path);
+  const authorName =
+    news.author && (news.author.first_name || news.author.last_name)
+      ? `${news.author.first_name ?? ''} ${news.author.last_name ?? ''}`.trim()
+      : news.author?.username;
 
-          <article className="bg-white rounded-lg shadow-md overflow-hidden">
-            {/* Header */}
-            <div className="p-8 border-b">
-              <div className="flex items-center justify-between mb-4">
-                <span className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
-                  {news.category?.name || 'Новости'}
-                </span>
-                <span className="text-gray-500 text-sm">
+  return (
+    <div className="bg-[#F8FAFC]">
+      <Breadcrumbs items={[{ label: 'Новости', to: ROUTES.NEWS }, { label: news.title }]} />
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-8">
+            <header className="border-b border-slate-100 p-6 sm:p-8">
+              <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-500">
+                {news.category?.name && (
+                  <span className="rounded-full border border-brand-100 bg-brand-50 px-2.5 py-1 font-semibold text-brand-700">
+                    {news.category.name}
+                  </span>
+                )}
+                <span className="flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[16px]">calendar_today</span>
                   {formatDate(news.published_at || news.created_at)}
                 </span>
               </div>
-              
-              <h1 className="text-3xl font-bold text-gray-900 mb-4">
+              <h1 className="mt-4 text-2xl font-bold leading-tight tracking-tight text-slate-900 sm:text-3xl lg:text-4xl">
                 {news.title}
               </h1>
-              
               {news.description && (
-                <p className="text-lg text-gray-600 leading-relaxed">
-                  {news.description}
-                </p>
+                <p className="mt-4 text-base leading-relaxed text-slate-600 sm:text-lg">{news.description}</p>
               )}
-            </div>
+            </header>
 
-            {/* Video */}
-            {news.video_link && (
-              <div className="w-full bg-gray-200 overflow-hidden">
-                <div className="relative" style={{ paddingBottom: '56.25%', height: 0 }}>
-                  <iframe
-                    src={getYouTubeEmbedUrl(news.video_link)}
-                    className="absolute top-0 left-0 w-full h-full"
-                    frameBorder="0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                    title={news.title}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Image - only show if no video */}
-            {!news.video_link && news.image_path && (
-              <div className="w-full h-96 bg-gray-200 overflow-hidden">
-                <img
-                  src={`${BASE_URL}/storage/${news.image_path}`}
-                  alt={news.title}
-                  className="w-full h-full object-cover"
+            {video ? (
+              <div className="relative aspect-video bg-slate-900">
+                <iframe
+                  src={video}
+                  className="absolute inset-0 h-full w-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  title={news.title}
                 />
               </div>
+            ) : (
+              image && <img src={image} alt={news.title} className="max-h-[480px] w-full object-cover" />
             )}
 
-            {/* Content */}
-            <div className="p-8">
-              <div 
-                className="prose prose-lg max-w-none"
-                dangerouslySetInnerHTML={{ __html: news.content }}
-              />
-            </div>
+            <div className="rich-content p-6 sm:p-8" dangerouslySetInnerHTML={{ __html: news.content }} />
 
-            {/* Author info */}
-            {news.author && (
-              <div className="p-8 border-t bg-gray-50">
-                <div className="flex items-center">
-                  <div className="w-12 h-12 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold">
-                    {news.author.first_name?.[0] || news.author.username[0].toUpperCase()}
-                  </div>
-                  <div className="ml-4">
-                    <p className="font-medium text-gray-900">
-                      {news.author.first_name && news.author.last_name 
-                        ? `${news.author.first_name} ${news.author.last_name}`
-                        : news.author.username
-                      }
-                    </p>
-                    <p className="text-sm text-gray-500">Автор</p>
-                  </div>
+            {authorName && (
+              <footer className="flex items-center gap-3 border-t border-slate-100 bg-slate-50 px-6 py-5 sm:px-8">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-700 text-sm font-bold text-white">
+                  {authorName[0]?.toUpperCase()}
                 </div>
-              </div>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">{authorName}</p>
+                  <p className="text-xs text-slate-500">Автор публикации</p>
+                </div>
+              </footer>
             )}
           </article>
 
-          {/* Related news or navigation */}
-          <div className="mt-8 text-center">
-            <button
-              onClick={() => navigate('/')}
-              className="bg-blue-600 text-white px-8 py-3 rounded-lg hover:bg-blue-700 transition-colors"
-            >
-              Все новости
-            </button>
-          </div>
+          <aside className="space-y-6 lg:col-span-4">
+            {latest.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:sticky lg:top-24">
+                <h2 className="mb-4 text-sm font-bold uppercase tracking-wider text-slate-500">Другие новости</h2>
+                <ul className="divide-y divide-slate-100">
+                  {latest.map((item) => (
+                    <li key={item.id}>
+                      <Link to={routeHelpers.newsDetail(item.id)} className="group block py-3 first:pt-0 last:pb-0">
+                        <span className="text-xs text-slate-500">{formatDate(item.published_at || item.created_at)}</span>
+                        <p className="mt-1 line-clamp-2 text-sm font-semibold leading-snug text-slate-900 group-hover:text-brand-700">
+                          {item.title}
+                        </p>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Link
+                  to={ROUTES.NEWS}
+                  className="mt-5 flex items-center justify-center gap-1 rounded-lg border border-slate-200 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Все новости
+                  <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </Link>
+              </div>
+            )}
+          </aside>
         </div>
       </div>
     </div>

@@ -1,557 +1,563 @@
-import { type FC, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { type FC, type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { useAppDispatch, useAppSelector } from 'store/hooks';
-import { getCurrentUser, checkAuth } from 'store/authSlice';
-import { DOCUMENT_ENDPOINTS, COURSE_ENDPOINTS } from 'constants/endpoints';
+import { checkAuth, getCurrentUser, logout } from 'store/authSlice';
+import { COURSE_ENDPOINTS, DOCUMENT_ENDPOINTS } from 'constants/endpoints';
 import { authAPI } from 'api/auth';
 import { coursesAPI, type Certificate } from 'api/courses';
-import { routeHelpers } from 'constants/routes';
+import { documentsAPI, type PublicDocument } from 'api/documents';
+import { leadInputClass } from 'components/shared/LeadForm';
+import { ORDER_STATUS as PAYMENT_STATUS, type PaymentStatus } from 'hooks/useOrders';
+import Toast from 'components/shared/Toast';
+import Breadcrumbs from 'components/ui/Breadcrumbs';
+import { EmptyState } from 'components/ui/StateBlocks';
+import { COURSE_FORMATS, getCourseFormats } from 'constants/courseFormats';
+import { ROUTES, generateRoute, routeHelpers } from 'constants/routes';
+import { formatDate, formatPrice, pluralize } from 'utils/format';
 
-interface PurchasedDocument {
+type TabKey = 'courses' | 'documents' | 'certificates' | 'settings';
+
+interface Purchase {
   id: number;
-  document: {
-    id: number;
-    title: string;
-    description: string;
-    file_name: string;
-    file_size: number;
-    price: number;
-    category: {
-      id: number;
-      name: string;
-    } | null;
-  };
+  document: PublicDocument & { category?: { id: number; name: string } | null };
   price_paid: number;
-  payment_status: 'created' | 'contract' | 'paid';
+  payment_status: PaymentStatus;
   purchased_at: string;
 }
 
-interface EnrolledCourse {
+interface Enrollment {
   id: number;
   course: {
     id: number;
     title: string;
-    description: string;
-    type: string[];
+    type: string[] | string;
     price: number;
-    category: {
-      id: number;
-      name: string;
-    } | null;
+    category: { id: number; name: string } | null;
   };
-  status: string;
-  payment_status: 'created' | 'contract' | 'paid';
+  payment_status: PaymentStatus;
   enrolled_at: string;
 }
+
+const TABS: { key: TabKey; label: string; icon: string }[] = [
+  { key: 'courses', label: 'Мои курсы', icon: 'school' },
+  { key: 'documents', label: 'Мои документы', icon: 'description' },
+  { key: 'certificates', label: 'Сертификаты', icon: 'workspace_premium' },
+  { key: 'settings', label: 'Личные данные', icon: 'manage_accounts' },
+];
+
+const authorizedJson = async <T,>(url: string): Promise<T | null> => {
+  const token = localStorage.getItem('auth_token');
+  if (!token) return null;
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+  return response.ok ? response.json() : null;
+};
+
+const StatusBadge: FC<{ status: PaymentStatus }> = ({ status }) => {
+  const meta = PAYMENT_STATUS[status] ?? PAYMENT_STATUS.created;
+  return (
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-bold ${meta.badge}`}>
+      <span className="material-symbols-outlined text-[14px]">{meta.icon}</span>
+      {meta.label}
+    </span>
+  );
+};
+
+const Panel: FC<{ title: string; subtitle?: string; action?: ReactNode; children: ReactNode }> = ({ title, subtitle, action, children }) => (
+  <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex flex-col gap-3 border-b border-slate-100 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+        {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+      </div>
+      {action}
+    </div>
+    <div className="p-6">{children}</div>
+  </section>
+);
+
+const ListSkeleton: FC = () => (
+  <div className="space-y-3">
+    {[1, 2, 3].map((item) => (
+      <div key={item} className="h-24 animate-pulse rounded-xl bg-slate-100" />
+    ))}
+  </div>
+);
 
 const Profile: FC = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
-  const { user, isAuthenticated, isLoading } = useAppSelector((state: any) => state.auth);
-  const [purchasedDocuments, setPurchasedDocuments] = useState<PurchasedDocument[]>([]);
-  const [loadingDocuments, setLoadingDocuments] = useState(false);
-  const [enrolledCourses, setEnrolledCourses] = useState<EnrolledCourse[]>([]);
-  const [loadingCourses, setLoadingCourses] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { user, isAuthenticated, isLoading } = useAppSelector((state) => state.auth);
+  const requestedTab = searchParams.get('tab') as TabKey | null;
+  const activeTab: TabKey = requestedTab && TABS.some((tab) => tab.key === requestedTab) ? requestedTab : 'courses';
+
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
-  const [loadingCertificates, setLoadingCertificates] = useState(false);
-  const [certQrUrls, setCertQrUrls] = useState<Record<string, string>>({});
-  const [isEditingPhone, setIsEditingPhone] = useState(false);
-  const [phoneInput, setPhoneInput] = useState('');
-  const [isSavingPhone, setIsSavingPhone] = useState(false);
+  const [qrCodes, setQrCodes] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState({ courses: true, documents: true, certificates: true });
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [form, setForm] = useState({ first_name: '', last_name: '', phone: '', email: '' });
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (user?.phone) {
-      setPhoneInput(user.phone);
-    }
+    if (!user) return;
+    setForm({
+      first_name: user.first_name || '',
+      last_name: user.last_name || '',
+      phone: user.phone || '',
+      email: user.email || '',
+    });
   }, [user]);
 
-  const handleSavePhone = async () => {
-    try {
-      setIsSavingPhone(true);
-      await authAPI.updateProfile({ phone: phoneInput });
-      dispatch(getCurrentUser());
-      setIsEditingPhone(false);
-    } catch (error) {
-      alert(error instanceof Error ? error.message : 'Failed to update phone');
-    } finally {
-      setIsSavingPhone(false);
-    }
-  };
-
-  const fetchPurchasedDocuments = async () => {
-    try {
-      setLoadingDocuments(true);
-      const token = localStorage.getItem('auth_token');
-      
-      if (!token) return;
-      
-      const response = await fetch(DOCUMENT_ENDPOINTS.USER_PURCHASED_DOCUMENTS, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-        },
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        setPurchasedDocuments(data.purchases || []);
-      }
-    } catch (error) {
-      console.error('Error fetching purchased documents:', error);
-    } finally {
-      setLoadingDocuments(false);
-    }
-  };
-
-  const fetchEnrolledCourses = async () => {
-    try {
-      setLoadingCourses(true);
-      const token = localStorage.getItem('auth_token');
-      if (!token) return;
-
-      const response = await fetch(COURSE_ENDPOINTS.USER_ENROLLED_COURSES, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setEnrolledCourses(data.enrollments || []);
-      }
-    } catch (error) {
-      console.error('Error fetching enrolled courses:', error);
-    } finally {
-      setLoadingCourses(false);
-    }
-  };
-
-  const fetchCertificates = async () => {
-    try {
-      setLoadingCertificates(true);
-      const certs = await coursesAPI.getCertificates();
-      setCertificates(certs);
-
-      const origin = window.location.origin;
-      const qrMap: Record<string, string> = {};
-      await Promise.all(
-        certs.map(async (c) => {
-          const url = `${origin}${routeHelpers.certificate(c.certificate_number)}`;
-          qrMap[c.certificate_number] = await QRCode.toDataURL(url, { width: 100, margin: 1 });
-        }),
-      );
-      setCertQrUrls(qrMap);
-    } catch (err) {
-      console.error('Error fetching certificates:', err);
-    } finally {
-      setLoadingCertificates(false);
-    }
-  };
+  const loadData = useCallback(() => {
+    authorizedJson<{ enrollments?: Enrollment[] }>(COURSE_ENDPOINTS.USER_ENROLLED_COURSES)
+      .then((data) => setEnrollments(data?.enrollments ?? []))
+      .finally(() => setLoading((state) => ({ ...state, courses: false })));
+    authorizedJson<{ purchases?: Purchase[] }>(DOCUMENT_ENDPOINTS.USER_PURCHASED_DOCUMENTS)
+      .then((data) => setPurchases(data?.purchases ?? []))
+      .finally(() => setLoading((state) => ({ ...state, documents: false })));
+    coursesAPI
+      .getCertificates()
+      .then(async (list) => {
+        setCertificates(list);
+        const entries = await Promise.all(
+          list.map(async (item) => [
+            item.certificate_number,
+            await QRCode.toDataURL(`${window.location.origin}${routeHelpers.certificate(item.certificate_number)}`, { width: 160, margin: 1 }),
+          ]),
+        );
+        setQrCodes(Object.fromEntries(entries));
+      })
+      .catch(() => setCertificates([]))
+      .finally(() => setLoading((state) => ({ ...state, certificates: false })));
+  }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem('auth_token');
-    if (token) {
-      dispatch(checkAuth());
-      dispatch(getCurrentUser());
-      fetchPurchasedDocuments();
-      fetchEnrolledCourses();
-      fetchCertificates();
-    } else {
-      navigate('/login');
+    if (!localStorage.getItem('auth_token')) {
+      navigate(ROUTES.LOGIN);
+      return;
     }
-  }, [dispatch, navigate]);
+    dispatch(checkAuth());
+    dispatch(getCurrentUser());
+    loadData();
+  }, [dispatch, navigate, loadData]);
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      navigate('/login');
-    }
+    if (!isLoading && !isAuthenticated) navigate(ROUTES.LOGIN);
   }, [isAuthenticated, isLoading, navigate]);
 
-  const handleDownloadDocument = async (documentId: number, fileName: string) => {
+  const selectTab = (tab: TabKey) => setSearchParams(tab === 'courses' ? {} : { tab });
+
+  const handleDownload = async (document: PublicDocument) => {
     try {
-      const token = localStorage.getItem('auth_token');
-      
-      if (!token) return;
-      
-      const response = await fetch(`${DOCUMENT_ENDPOINTS.DOWNLOAD_DOCUMENT}/${documentId}/download`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-        },
-      });
-      
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = window.document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        window.document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(url);
-        window.document.body.removeChild(a);
-      } else {
-        const error = await response.json();
-        alert(error.message || 'Failed to download document');
-      }
-    } catch (error) {
-      console.error('Download error:', error);
-      alert('An error occurred while downloading the document');
+      await documentsAPI.download(document);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Не удалось скачать документ');
     }
   };
 
-  const formatFileSize = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  const handleSave = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setFormError(null);
+    try {
+      await authAPI.updateProfile({
+        first_name: form.first_name.trim(),
+        last_name: form.last_name.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+      });
+      dispatch(getCurrentUser());
+      setToast('Данные профиля сохранены');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Не удалось сохранить данные');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Загрузка профиля...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAuthenticated || !user) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-gray-600">Перенаправление на страницу входа...</p>
-        </div>
-      </div>
-    );
-  }
-
-  const statusLabel = (status: string) => {
-    if (status === 'enrolled') return { text: 'Записан', color: 'bg-blue-100 text-blue-700' };
-    if (status === 'in_progress') return { text: 'В процессе', color: 'bg-orange-100 text-orange-700' };
-    if (status === 'completed') return { text: 'Завершён', color: 'bg-green-100 text-green-700' };
-    return { text: status, color: 'bg-gray-100 text-gray-600' };
+  const handleLogout = async () => {
+    await dispatch(logout());
+    navigate(ROUTES.HOME);
   };
 
-  const paymentStatusLabel = (status: string) => {
-    if (status === 'created') return { text: 'Заявка создана', color: 'bg-yellow-100 text-yellow-800' };
-    if (status === 'contract') return { text: 'Оформление договора', color: 'bg-blue-100 text-blue-800' };
-    if (status === 'paid') return { text: 'Оплачено', color: 'bg-green-100 text-green-800' };
-    return { text: status, color: 'bg-gray-100 text-gray-800' };
+  const copyLink = async (number: string) => {
+    await navigator.clipboard.writeText(`${window.location.origin}${routeHelpers.certificate(number)}`);
+    setToast('Ссылка на сертификат скопирована');
   };
+
+  const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || 'Пользователь';
+  const initials =
+    ((user?.first_name?.[0] ?? '') + (user?.last_name?.[0] ?? '')).toUpperCase() || (user?.username?.[0] ?? 'U').toUpperCase();
+  const paidCourses = enrollments.filter((item) => item.payment_status === 'paid').length;
+  const paidDocuments = purchases.filter((item) => item.payment_status === 'paid').length;
+
+  const counters: Record<TabKey, number | null> = {
+    courses: enrollments.length,
+    documents: purchases.length,
+    certificates: certificates.length,
+    settings: null,
+  };
+
+  const stats = [
+    { icon: 'school', value: enrollments.length, label: pluralize(enrollments.length, ['курс', 'курса', 'курсов']), caption: `${paidCourses} с открытым доступом` },
+    { icon: 'description', value: purchases.length, label: pluralize(purchases.length, ['документ', 'документа', 'документов']), caption: `${paidDocuments} доступно для скачивания` },
+    { icon: 'workspace_premium', value: certificates.length, label: pluralize(certificates.length, ['сертификат', 'сертификата', 'сертификатов']), caption: 'С QR-проверкой подлинности' },
+  ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50">
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto space-y-6">
+    <div className="min-h-screen bg-[#F8FAFC]">
+      <Breadcrumbs items={[{ label: 'Личный кабинет' }]} />
 
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <h1 className="text-3xl font-bold text-gray-900">Профиль пользователя</h1>
+      <section className="relative overflow-hidden bg-slate-950 text-white">
+        <div className="pointer-events-none absolute -right-32 -top-40 h-[28rem] w-[28rem] rounded-full bg-brand-700/30 blur-3xl" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_1px_1px,rgba(148,163,184,0.12)_1px,transparent_0)] [background-size:28px_28px] [mask-image:linear-gradient(to_bottom,black,transparent)]" />
+        <div className="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-5">
+              <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-2xl font-extrabold shadow-lg shadow-brand-900/40">
+                {initials}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-brand-200">Личный кабинет</p>
+                <h1 className="mt-1 truncate text-2xl font-extrabold tracking-tight sm:text-3xl">{fullName}</h1>
+                <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-400">
+                  {user?.email && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px]">mail</span>
+                      {user.email}
+                    </span>
+                  )}
+                  {user?.phone && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px]">call</span>
+                      {user.phone}
+                    </span>
+                  )}
+                  {user?.created_at && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px]">event</span>С нами с {formatDate(user.created_at)}
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
             <button
-              onClick={() => navigate('/')}
-              className="bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 px-4 py-2 rounded-lg transition-colors shadow-sm"
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-2 self-start rounded-lg border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-slate-200 transition-colors hover:bg-white/10 md:self-auto"
             >
-              Назад
+              <span className="material-symbols-outlined text-[18px]">logout</span>
+              Выйти
             </button>
           </div>
 
-          {/* Top card: info + certificates side by side */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
-            <div className="grid md:grid-cols-2 gap-8">
-
-              {/* Left: user info + stats */}
-              <div className="space-y-6">
+          <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {stats.map((stat) => (
+              <div key={stat.icon} className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.04] p-4 backdrop-blur">
+                <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-brand-500/15 text-brand-200">
+                  <span className="material-symbols-outlined">{stat.icon}</span>
+                </span>
                 <div>
-                  <h2 className="text-lg font-semibold text-gray-800 mb-4">Основная информация</h2>
-                  <div className="space-y-3">
-                    <div>
-                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Имя пользователя</p>
-                      <p className="text-base text-gray-900 mt-0.5">{user.username}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Email</p>
-                      <p className="text-base text-gray-900 mt-0.5">{user.email}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Номер телефона</p>
-                      {isEditingPhone ? (
-                        <div className="mt-1 flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={phoneInput}
-                            onChange={(e) => setPhoneInput(e.target.value)}
-                            className="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                            placeholder="+7 (999) 000-00-00"
-                            disabled={isSavingPhone}
-                          />
-                          <button
-                            onClick={handleSavePhone}
-                            disabled={isSavingPhone}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-sm transition-colors"
-                          >
-                            {isSavingPhone ? '...' : 'Сохранить'}
-                          </button>
-                          <button
-                            onClick={() => { setIsEditingPhone(false); setPhoneInput(user.phone || ''); }}
-                            disabled={isSavingPhone}
-                            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-sm transition-colors"
-                          >
-                            Отмена
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <p className="text-base text-gray-900">{user.phone || 'Не указан'}</p>
-                          <button
-                            onClick={() => setIsEditingPhone(true)}
-                            className="text-xs text-indigo-500 hover:text-indigo-700"
-                          >
-                            Изменить
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Дата регистрации</p>
-                      <p className="text-base text-gray-900 mt-0.5">
-                        {new Date(user.created_at).toLocaleDateString('ru-RU', { year: 'numeric', month: 'long', day: 'numeric' })}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="bg-gray-50 rounded-xl p-5">
-                  <h2 className="text-sm font-semibold text-gray-700 mb-3">Статистика</h2>
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div>
-                      <p className="text-2xl font-bold text-indigo-600">{purchasedDocuments.length}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">Документов</p>
-                    </div>
-                    <div>
-                      <p className="text-2xl font-bold text-green-600">{enrolledCourses.length}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">Курсов</p>
-                    </div>
-                    <div>
-                      <p className="text-2xl font-bold text-yellow-500">{certificates.length}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">Сертификатов</p>
-                    </div>
-                  </div>
+                  <p className="text-lg font-extrabold">
+                    {stat.value} <span className="text-sm font-semibold text-slate-300">{stat.label}</span>
+                  </p>
+                  <p className="text-xs text-slate-400">{stat.caption}</p>
                 </div>
               </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
-              {/* Right: certificates */}
-              <div>
-                <h2 className="text-lg font-semibold text-gray-800 mb-4">Мои сертификаты</h2>
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:px-8">
+        <nav className="no-scrollbar flex gap-2 overflow-x-auto lg:sticky lg:top-24 lg:flex-col lg:self-start lg:overflow-visible">
+          {TABS.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => selectTab(tab.key)}
+                className={`flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-colors ${
+                  active ? 'bg-brand-700 text-white shadow-sm' : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <span className={`material-symbols-outlined text-[20px] ${active ? '' : 'text-slate-400'}`}>{tab.icon}</span>
+                <span className="flex-1 text-left">{tab.label}</span>
+                {counters[tab.key] !== null && (
+                  <span className={`rounded-full px-2 text-xs font-bold ${active ? 'bg-white/20' : 'bg-slate-100 text-slate-600'}`}>
+                    {counters[tab.key]}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
-                {loadingCertificates ? (
-                  <div className="flex items-center gap-3 py-6 text-gray-500">
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-yellow-500 flex-shrink-0" />
-                    <span className="text-sm">Загрузка...</span>
-                  </div>
-                ) : certificates.length === 0 ? (
-                  <div className="text-center py-10 bg-gray-50 rounded-xl">
-                    <p className="text-4xl mb-2">🏆</p>
-                    <p className="text-gray-500 text-sm font-medium">Пока нет сертификатов</p>
-                    <p className="text-gray-400 text-xs mt-1">Завершите курс и сдайте тест</p>
-                    <button
-                      onClick={() => navigate('/courses')}
-                      className="mt-4 text-sm bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors"
-                    >
-                      Смотреть курсы
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {certificates.map((cert) => {
-                      const userName = [cert.user?.first_name, cert.user?.last_name].filter(Boolean).join(' ') || cert.user?.username || user?.username;
-                      const certUrl = `${window.location.origin}${routeHelpers.certificate(cert.certificate_number)}`;
-                      return (
-                        <div key={cert.id} className="rounded-xl overflow-hidden border border-gray-100 hover:shadow-md transition-shadow">
-                          <div className="bg-gradient-to-br from-indigo-900 via-blue-900 to-purple-900 p-4 text-white">
-                            <div className="flex items-start gap-3">
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 mb-1">
-                                  <span className="text-yellow-400">🏆</span>
-                                  {cert.is_valid
-                                    ? <span className="text-[10px] bg-green-500/20 text-green-300 border border-green-400/30 px-1.5 py-0.5 rounded-full">✓ Действителен</span>
-                                    : <span className="text-[10px] bg-red-500/20 text-red-300 border border-red-400/30 px-1.5 py-0.5 rounded-full">Недействителен</span>
-                                  }
-                                </div>
-                                <p className="font-semibold text-sm text-white truncate">{userName}</p>
-                                <p className="text-blue-300 text-xs truncate">«{cert.course.title}»</p>
-                                <div className="flex gap-4 mt-2 text-xs">
-                                  <span className="text-green-400 font-bold">{cert.final_score}%</span>
-                                  <span className="text-white/50">{new Date(cert.issued_at).toLocaleDateString('ru-RU')}</span>
-                                </div>
-                                <p className="text-white/30 text-[10px] font-mono mt-1 truncate">{cert.certificate_number}</p>
-                              </div>
-                              {certQrUrls[cert.certificate_number] && (
-                                <img
-                                  src={certQrUrls[cert.certificate_number]}
-                                  alt="QR"
-                                  className="w-14 h-14 rounded bg-white p-0.5 flex-shrink-0"
-                                />
-                              )}
+        <div className="min-w-0 animate-fade-in" key={activeTab}>
+          {activeTab === 'courses' && (
+            <Panel
+              title="Мои курсы"
+              subtitle="Заявки на обучение и курсы с открытым доступом"
+              action={
+                <Link to={ROUTES.COURSES} className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:text-brand-800">
+                  Каталог курсов
+                  <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </Link>
+              }
+            >
+              {loading.courses ? (
+                <ListSkeleton />
+              ) : enrollments.length === 0 ? (
+                <EmptyState
+                  icon="school"
+                  title="Вы ещё не записаны на курсы"
+                  description="Выберите программу в каталоге: после записи и оплаты курс появится здесь."
+                  action={
+                    <Link to={ROUTES.COURSES} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">
+                      Выбрать курс
+                    </Link>
+                  }
+                />
+              ) : (
+                <ul className="space-y-3">
+                  {enrollments.map((item) => {
+                    const paid = item.payment_status === 'paid';
+                    const formats = getCourseFormats({ type: item.course.type as never });
+                    return (
+                      <li key={item.id} className="flex flex-col gap-4 rounded-xl border border-slate-200 p-5 transition-colors hover:border-brand-200 md:flex-row md:items-center">
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                          <span className="material-symbols-outlined">school</span>
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge status={item.payment_status} />
+                            {item.course.category?.name && <span className="text-xs font-semibold text-slate-500">{item.course.category.name}</span>}
+                          </div>
+                          <Link to={routeHelpers.courseDetail(item.course.id)} className="mt-1.5 block font-bold leading-snug text-slate-900 hover:text-brand-700">
+                            {item.course.title}
+                          </Link>
+                          <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                            <span>Заявка от {formatDate(item.enrolled_at)}</span>
+                            {formats.length > 0 && <span>{formats.map((format) => COURSE_FORMATS[format].short).join(' · ')}</span>}
+                            {!paid && <span>{PAYMENT_STATUS[item.payment_status]?.hint}</span>}
+                          </p>
+                        </div>
+                        {paid ? (
+                          <Link
+                            to={generateRoute(ROUTES.LEARN_COURSE, { id: item.course.id })}
+                            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-800"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">play_circle</span>
+                            Перейти к обучению
+                          </Link>
+                        ) : (
+                          <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-500">
+                            <span className="material-symbols-outlined text-[18px]">lock</span>
+                            Доступ после оплаты
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Panel>
+          )}
+
+          {activeTab === 'documents' && (
+            <Panel
+              title="Мои документы"
+              subtitle="Купленные регламенты и шаблоны"
+              action={
+                <Link to={ROUTES.DOCUMENTS} className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:text-brand-800">
+                  База документов
+                  <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </Link>
+              }
+            >
+              {loading.documents ? (
+                <ListSkeleton />
+              ) : purchases.length === 0 ? (
+                <EmptyState
+                  icon="description"
+                  title="Купленных документов пока нет"
+                  description="Регламенты и шаблоны из базы документов после оплаты будут доступны для скачивания здесь."
+                  action={
+                    <Link to={ROUTES.DOCUMENTS} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">
+                      Открыть базу документов
+                    </Link>
+                  }
+                />
+              ) : (
+                <ul className="space-y-3">
+                  {purchases.map((item) => {
+                    const paid = item.payment_status === 'paid';
+                    return (
+                      <li key={item.id} className="flex flex-col gap-4 rounded-xl border border-slate-200 p-5 transition-colors hover:border-brand-200 md:flex-row md:items-center">
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+                          <span className="material-symbols-outlined">description</span>
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge status={item.payment_status} />
+                            {item.document.category?.name && <span className="text-xs font-semibold text-slate-500">{item.document.category.name}</span>}
+                          </div>
+                          <Link to={routeHelpers.documentDetail(item.document.id)} className="mt-1.5 block font-bold leading-snug text-slate-900 hover:text-brand-700">
+                            {item.document.title}
+                          </Link>
+                          <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                            <span>Заказ от {formatDate(item.purchased_at)}</span>
+                            <span>{formatPrice(item.price_paid)}</span>
+                            {!paid && <span>{PAYMENT_STATUS[item.payment_status]?.hint}</span>}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!paid}
+                          onClick={() => handleDownload(item.document)}
+                          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-800 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 disabled:shadow-none"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">{paid ? 'download' : 'lock'}</span>
+                          {paid ? 'Скачать' : 'Доступ после оплаты'}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Panel>
+          )}
+
+          {activeTab === 'certificates' && (
+            <Panel title="Сертификаты" subtitle="Подлинность проверяется по QR-коду или номеру сертификата">
+              {loading.certificates ? (
+                <ListSkeleton />
+              ) : certificates.length === 0 ? (
+                <EmptyState
+                  icon="workspace_premium"
+                  title="Сертификатов пока нет"
+                  description="Сертификат выдаётся автоматически после успешного прохождения итогового тестирования."
+                />
+              ) : (
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                  {certificates.map((item) => {
+                    const link = routeHelpers.certificate(item.certificate_number);
+                    return (
+                      <article key={item.id} className="flex flex-col overflow-hidden rounded-2xl border border-slate-200">
+                        <div className="flex gap-4 bg-gradient-to-br from-brand-800 to-slate-950 p-5 text-white">
+                          <div className="min-w-0 flex-1">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-100">
+                              <span className="material-symbols-outlined text-[13px]">verified</span>
+                              {item.is_valid ? 'Действителен' : 'Аннулирован'}
+                            </span>
+                            <h3 className="mt-3 line-clamp-3 font-bold leading-snug">{item.course.title}</h3>
+                            <p className="mt-3 font-mono text-xs text-brand-100/70">{item.certificate_number}</p>
+                          </div>
+                          {qrCodes[item.certificate_number] && (
+                            <img src={qrCodes[item.certificate_number]} alt="QR-код сертификата" className="h-24 w-24 shrink-0 rounded-lg bg-white p-1" />
+                          )}
+                        </div>
+                        <div className="flex flex-1 flex-col gap-4 p-5">
+                          <div className="grid grid-cols-2 gap-3 text-sm">
+                            <div>
+                              <p className="text-xs text-slate-500">Итоговый балл</p>
+                              <p className="font-bold text-emerald-600">{item.final_score}%</p>
+                            </div>
+                            <div>
+                              <p className="text-xs text-slate-500">Дата выдачи</p>
+                              <p className="font-bold text-slate-900">{formatDate(item.issued_at)}</p>
                             </div>
                           </div>
-                          <div className="bg-gray-50 px-4 py-2 flex gap-4">
-                            <a href={certUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 hover:text-indigo-800 font-medium">
-                              🔗 Открыть
-                            </a>
-                            <button
-                              onClick={() => { const w = window.open('', '_blank'); if (w) { w.location.href = certUrl; setTimeout(() => w.print(), 800); } }}
-                              className="text-xs text-gray-600 hover:text-gray-800 font-medium"
+                          <div className="mt-auto grid grid-cols-3 gap-2">
+                            <Link
+                              to={link}
+                              target="_blank"
+                              className="flex items-center justify-center gap-1 rounded-lg bg-brand-700 px-2 py-2 text-xs font-semibold text-white hover:bg-brand-800"
                             >
-                              🖨️ Печать
+                              <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                              Открыть
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const popup = window.open(link, '_blank');
+                                if (popup) popup.addEventListener('load', () => popup.print());
+                              }}
+                              className="flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <span className="material-symbols-outlined text-[16px]">print</span>
+                              Печать
                             </button>
                             <button
-                              onClick={() => navigator.clipboard.writeText(certUrl)}
-                              className="text-xs text-gray-600 hover:text-gray-800 font-medium ml-auto"
+                              type="button"
+                              onClick={() => copyLink(item.certificate_number)}
+                              className="flex items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                             >
-                              📋 Копировать
+                              <span className="material-symbols-outlined text-[16px]">link</span>
+                              Ссылка
                             </button>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {activeTab === 'settings' && (
+            <Panel title="Личные данные" subtitle="Используются для договоров, заявок и в именных сертификатах">
+              <form onSubmit={handleSave} className="max-w-2xl space-y-5">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-sm font-medium text-slate-700">Имя</span>
+                    <input value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} className={leadInputClass} />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-sm font-medium text-slate-700">Фамилия</span>
+                    <input value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} className={leadInputClass} />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-sm font-medium text-slate-700">Телефон</span>
+                    <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={leadInputClass} placeholder="+7 (700) 000-00-00" />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-sm font-medium text-slate-700">Email</span>
+                    <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={leadInputClass} />
+                  </label>
+                </div>
+                <p className="flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs leading-relaxed text-slate-600">
+                  <span className="material-symbols-outlined text-[18px] text-slate-400">info</span>
+                  Имя и фамилия печатаются в сертификате так, как указаны здесь. Логин: {user?.username}
+                </p>
+                {formError && (
+                  <p className="flex items-center gap-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    <span className="material-symbols-outlined text-[18px]">error</span>
+                    {formError}
+                  </p>
                 )}
-              </div>
-            </div>
-          </div>
-
-          {/* Purchased Documents */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
-            <h2 className="text-xl font-bold text-gray-900 mb-6">Мои купленные документы</h2>
-
-            {loadingDocuments ? (
-              <div className="text-center py-8">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto" />
-                <p className="mt-4 text-gray-600 text-sm">Загрузка документов...</p>
-              </div>
-            ) : purchasedDocuments.length === 0 ? (
-              <div className="text-center py-12 bg-gray-50 rounded-xl">
-                <svg className="w-12 h-12 mx-auto text-gray-300 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-                <p className="text-gray-500">У вас пока нет купленных документов</p>
-                <button onClick={() => navigate('/documents')} className="mt-4 bg-blue-600 text-white px-5 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm">
-                  Посмотреть документы
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 rounded-lg bg-brand-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-800 disabled:bg-slate-300"
+                >
+                  <span className="material-symbols-outlined text-[18px]">{saving ? 'progress_activity' : 'save'}</span>
+                  {saving ? 'Сохраняем...' : 'Сохранить изменения'}
                 </button>
-              </div>
-            ) : (
-              <div className="grid gap-4">
-                {purchasedDocuments.map((purchase) => (
-                  <div key={purchase.id} className="border border-gray-200 rounded-xl p-5 hover:shadow-sm transition-shadow flex items-start justify-between gap-4">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-gray-900 mb-1">{purchase.document.title}</h3>
-                      <p className="text-gray-500 text-sm line-clamp-2 mb-3">{purchase.document.description}</p>
-                      <div className="flex flex-wrap gap-3 text-xs text-gray-400">
-                        <span>{purchase.document.file_name}</span>
-                        <span>{formatFileSize(purchase.document.file_size)}</span>
-                        <span>Куплен {new Date(purchase.purchased_at).toLocaleDateString('ru-RU')}</span>
-                        {purchase.document.category && (
-                          <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">{purchase.document.category.name}</span>
-                        )}
-                        <span className={`px-2 py-0.5 rounded-full font-medium ${paymentStatusLabel(purchase.payment_status || 'paid').color}`}>
-                          {paymentStatusLabel(purchase.payment_status || 'paid').text}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                      {(!purchase.payment_status || purchase.payment_status === 'paid') ? (
-                        <button
-                          onClick={() => handleDownloadDocument(purchase.document.id, purchase.document.file_name)}
-                          className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg transition-colors text-sm flex items-center gap-1.5"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                          </svg>
-                          Скачать
-                        </button>
-                      ) : (
-                        <span className="text-sm text-gray-500 italic mt-2">Доступ закрыт до оплаты</span>
-                      )}
-                      <span className="text-sm font-semibold text-green-600 mt-1">{purchase.price_paid} ₸</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Enrolled Courses */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
-            <h2 className="text-xl font-bold text-gray-900 mb-6">Мои курсы и семинары</h2>
-
-            {loadingCourses ? (
-              <div className="text-center py-8">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600 mx-auto" />
-                <p className="mt-4 text-gray-600 text-sm">Загрузка курсов...</p>
-              </div>
-            ) : enrolledCourses.length === 0 ? (
-              <div className="text-center py-12 bg-gray-50 rounded-xl">
-                <svg className="w-12 h-12 mx-auto text-gray-300 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                </svg>
-                <p className="text-gray-500">У вас пока нет активных курсов</p>
-                <button onClick={() => navigate('/courses')} className="mt-4 bg-green-600 text-white px-5 py-2 rounded-lg hover:bg-green-700 transition-colors text-sm">
-                  Посмотреть каталог курсов
-                </button>
-              </div>
-            ) : (
-              <div className="grid gap-4">
-                {enrolledCourses.map((enrollment) => {
-                  const status = statusLabel(enrollment.status);
-                  return (
-                    <div key={enrollment.id} className="border border-gray-200 rounded-xl p-5 hover:shadow-sm transition-shadow flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <h3 className="font-semibold text-gray-900 mb-1">{enrollment.course.title}</h3>
-                        <p className="text-gray-500 text-sm line-clamp-2 mb-3">{enrollment.course.description}</p>
-                        <div className="flex flex-wrap items-center gap-3 text-xs">
-                          {(!enrollment.payment_status || enrollment.payment_status === 'paid') && (
-                            <span className={`px-2 py-0.5 rounded-full font-medium ${status.color}`}>{status.text}</span>
-                          )}
-                          <span className={`px-2 py-0.5 rounded-full font-medium ${paymentStatusLabel(enrollment.payment_status || 'paid').color}`}>
-                            {paymentStatusLabel(enrollment.payment_status || 'paid').text}
-                          </span>
-                          <span className="text-gray-400">От {new Date(enrollment.enrolled_at).toLocaleDateString('ru-RU')}</span>
-                          {enrollment.course.category && (
-                            <span className="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">{enrollment.course.category.name}</span>
-                          )}
-                        </div>
-                      </div>
-                      {(!enrollment.payment_status || enrollment.payment_status === 'paid') ? (
-                        <button
-                          onClick={() => navigate(`/learn/${enrollment.course.id}`)}
-                          className="flex-shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg transition-colors text-sm flex items-center gap-1.5"
-                        >
-                          Перейти к курсу
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-                          </svg>
-                        </button>
-                      ) : (
-                        <div className="flex flex-col items-end flex-shrink-0">
-                          <span className="text-sm text-gray-500 italic mt-2">Доступ закрыт до оплаты</span>
-                          <span className="text-sm font-semibold text-green-600 mt-1">{enrollment.course.price} ₸</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
+              </form>
+            </Panel>
+          )}
         </div>
       </div>
+
+      <Toast message={toast} onClose={() => setToast(null)} />
     </div>
   );
 };

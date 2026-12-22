@@ -1,30 +1,36 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import Home from 'pages/Home';
 import { ROUTES } from 'constants/routes';
-import Login from 'pages/Login';
-import Register from 'pages/Register';
-import Profile from 'pages/Profile';
-import Documents from 'pages/Documents';
-import DocumentDetail from 'pages/DocumentDetail';
-import News from 'pages/News';
-import NewsDetail from 'pages/NewsDetail';
-import Courses from 'pages/Courses';
-import CourseDetail from 'pages/CourseDetail';
-import LearnCourse from 'pages/LearnCourse';
-import Checkout from 'pages/Checkout';
-import About from 'pages/About';
-import Contact from 'pages/Contact';
-import DevelopmentConsultation from 'pages/Consultation/Development';
-import EFQMConsultation from 'pages/Consultation/EFQM';
-import ImprovementConsultation from 'pages/Consultation/Improvement';
-import AuditConsultation from 'pages/Consultation/Audit';
-import ManagerHelp from 'pages/ManagerHelp';
-import ManagerHelpDetail from 'pages/ManagerHelpDetail';
-import SubcategoryDetail from 'pages/SubcategoryDetail';
-import CertificatePage from 'pages/Certificate';
+import { PageLoader } from 'components/ui/StateBlocks';
+import Home from 'pages/Home';
+
+const Login = lazy(() => import('pages/Login'));
+const Register = lazy(() => import('pages/Register'));
+const Profile = lazy(() => import('pages/Profile'));
+const Documents = lazy(() => import('pages/Documents'));
+const DocumentDetail = lazy(() => import('pages/DocumentDetail'));
+const News = lazy(() => import('pages/News'));
+const NewsDetail = lazy(() => import('pages/NewsDetail'));
+const Courses = lazy(() => import('pages/Courses'));
+const CourseDetail = lazy(() => import('pages/CourseDetail'));
+const LearnCourse = lazy(() => import('pages/LearnCourse'));
+const Checkout = lazy(() => import('pages/Checkout'));
+const About = lazy(() => import('pages/About'));
+const Contact = lazy(() => import('pages/Contact'));
+const DevelopmentConsultation = lazy(() => import('pages/Consultation/Development'));
+const EFQMConsultation = lazy(() => import('pages/Consultation/EFQM'));
+const ImprovementConsultation = lazy(() => import('pages/Consultation/Improvement'));
+const AuditConsultation = lazy(() => import('pages/Consultation/Audit'));
+const ManagerHelp = lazy(() => import('pages/ManagerHelp'));
+const ManagerHelpDetail = lazy(() => import('pages/ManagerHelpDetail'));
+const SubcategoryDetail = lazy(() => import('pages/SubcategoryDetail'));
+const CertificatePage = lazy(() => import('pages/Certificate'));
+const LegalPage = lazy(() => import('pages/Legal'));
+const NotFound = lazy(() => import('pages/NotFound'));
 
 function App() {
   return (
+    <Suspense fallback={<PageLoader />}>
     <Routes>
       <Route path={ROUTES.HOME} element={<Home />} />
       <Route path={ROUTES.LOGIN} element={<Login />} />
@@ -51,7 +57,12 @@ function App() {
       <Route path={ROUTES.MANAGER_HELP} element={<ManagerHelp />} />
       <Route path={ROUTES.MANAGER_HELP_DETAIL} element={<ManagerHelpDetail />} />
       <Route path={ROUTES.CERTIFICATE} element={<CertificatePage />} />
+      <Route path={ROUTES.PRIVACY_POLICY} element={<LegalPage documentKey="privacy" />} />
+      <Route path={ROUTES.PUBLIC_OFFER} element={<LegalPage documentKey="offer" />} />
+      <Route path={ROUTES.PERSONAL_DATA} element={<LegalPage documentKey="personalData" />} />
+      <Route path="*" element={<NotFound />} />
     </Routes>
+    </Suspense>
   );
 }
 

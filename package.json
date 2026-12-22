@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "deploy": "npm run build && cp -r build/* ../build-dir/"
+    "deploy": "npm run build && cp -R build/. ../build-dir/"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.8.2",

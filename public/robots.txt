@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Disallow: /profile
+Disallow: /checkout
+Disallow: /learn/
+Disallow: /login
+Disallow: /register
+Disallow: /certificate/
+Disallow: /seo-cache/
+
+Clean-param: q /
+
+Sitemap: https://q-manager.kz/sitemap.xml

@@ -1,203 +1,332 @@
-import { useState, useEffect } from 'react';
-import { DOCUMENT_ENDPOINTS } from 'constants/endpoints';
-import SubcategoryCard from 'components/SubcategoryCard';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { documentsAPI, type CatalogCategory, type CatalogDocument, type DocumentsPage, type PublicDocument } from 'api/documents';
+import DarkHero, { ActiveFilterChip, HeroSearch, HeroStatCard } from 'components/ui/DarkHero';
+import { CardSkeletonGrid, EmptyState, ErrorState } from 'components/ui/StateBlocks';
+import Pagination from 'components/ui/Pagination';
+import DocumentCard, { categoryTone } from 'components/cards/DocumentCard';
+import DocumentPreviewModal from 'components/shared/DocumentPreviewModal';
+import LeadRequestSection from 'components/shared/LeadRequestSection';
+import Toast from 'components/shared/Toast';
+import { useDocumentActions } from 'hooks/useDocumentActions';
+import { useOrders } from 'hooks/useOrders';
+import { routeHelpers } from 'constants/routes';
+import { formatPrice, pluralize } from 'utils/format';
+import { DOCUMENTS_LEAD, DOCUMENTS_PAGE } from './config';
 
-interface Category {
-  id: number;
+const SEARCH_PER_PAGE = 12;
+
+interface CatalogGroupView {
+  key: string;
+  slug: string | null;
   name: string;
+  description: string | null;
+  total: number;
+  documents: CatalogDocument[];
 }
 
-interface Subcategory {
-  id: number;
-  name: string;
-  slug: string;
-  description?: string;
-  documents_count?: number;
-  category?: {
-    id: number;
-    name: string;
-  };
-}
+const documentWord = (count: number) => pluralize(count, ['документ', 'документа', 'документов']);
+
+const groupsOf = (category: CatalogCategory): CatalogGroupView[] => [
+  ...category.subcategories.map((item) => ({
+    key: `sub-${item.id}`,
+    slug: item.slug,
+    name: item.name,
+    description: item.description,
+    total: item.documents_count,
+    documents: item.documents,
+  })),
+  ...(category.other
+    ? [{
+        key: `other-${category.id}`,
+        slug: null,
+        name: 'Общие документы стандарта',
+        description: null,
+        total: category.other.documents_count,
+        documents: category.other.documents,
+      }]
+    : []),
+];
 
 const Documents = () => {
-  const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.get('q') || '';
+  const page = Number(searchParams.get('page') || 1);
+  const categoryParam = searchParams.get('category') || '';
+
+  const [searchInput, setSearchInput] = useState(search);
+  const [catalog, setCatalog] = useState<CatalogCategory[]>([]);
+  const [documentsTotal, setDocumentsTotal] = useState(0);
+  const [results, setResults] = useState<DocumentsPage | null>(null);
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const actions = useDocumentActions();
+  const { documentStatus } = useOrders();
+
+  useEffect(() => setSearchInput(search), [search]);
 
   useEffect(() => {
-    fetchSubcategories();
-    fetchCategories();
-  }, []);
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    documentsAPI
+      .getCatalog()
+      .then((data) => {
+        if (cancelled) return;
+        setCatalog(data.categories);
+        setDocumentsTotal(data.documents_total);
+      })
+      .catch((err: Error) => !cancelled && setError(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
-  const fetchSubcategories = async () => {
-    try {
-      const response = await fetch(DOCUMENT_ENDPOINTS.GET_SUBCATEGORIES);
-      if (response.ok) {
-        const data = await response.json();
-        setSubcategories(data || []);
-      }
-    } catch (error) {
-      console.error('Error fetching subcategories:', error);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!search) {
+      setResults(null);
+      return;
     }
+    let cancelled = false;
+    setSearching(true);
+    documentsAPI
+      .getDocuments({ search, page, per_page: SEARCH_PER_PAGE })
+      .then((data) => !cancelled && setResults(data))
+      .catch((err: Error) => !cancelled && setError(err.message))
+      .finally(() => !cancelled && setSearching(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [search, page, reloadKey]);
+
+  useEffect(() => {
+    if (!categoryParam || loading) return;
+    const target = catalog.find((item) => item.name === categoryParam);
+    if (target) window.document.getElementById(`category-${target.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [categoryParam, catalog, loading]);
+
+  const updateParams = (next: { q?: string; page?: number }) => {
+    const params = new URLSearchParams(searchParams);
+    if (next.q !== undefined) {
+      if (next.q) params.set('q', next.q);
+      else params.delete('q');
+      params.delete('category');
+    }
+    const nextPage = next.page ?? 1;
+    if (nextPage > 1) params.set('page', String(nextPage));
+    else params.delete('page');
+    setSearchParams(params);
+    if (next.page) window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const fetchCategories = async () => {
-    try {
-      const response = await fetch(DOCUMENT_ENDPOINTS.GET_CATEGORIES);
-      if (response.ok) {
-        const data = await response.json();
-        setCategories(data || []);
-      }
-    } catch (error) {
-      console.error('Error fetching categories:', error);
-    }
-  };
+  const updateSearch = (value: string) => updateParams({ q: value, page: 1 });
+  const searchResults: PublicDocument[] = results?.data ?? [];
 
-  const filteredSubcategories = subcategories.filter(sub => {
-    const matchesSearch = sub.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sub.description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sub.category?.name.toLowerCase().includes(searchTerm.toLowerCase());
+  const scrollToCategory = (id: number) =>
+    window.document.getElementById(`category-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-    const matchesCategory = selectedCategory === 'all' ||
-      sub.category?.name === selectedCategory;
-
-    return matchesSearch && matchesCategory;
-  });
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 py-16">
-        <div className="container mx-auto px-4">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
-            <p className="mt-4 text-gray-600">Загрузка...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const kitsCount = catalog.reduce((sum, category) => sum + category.subcategories.length, 0);
 
   return (
-    <div className="min-h-screen bg-gray-50 py-16">
-      <div className="container mx-auto px-4">
-        {/* Header */}
-        <div className="text-center mb-12">
-          <h1 className="text-4xl font-bold text-gray-900 mb-4">
-            Категории документов
-          </h1>
-          <p className="text-xl text-gray-600 max-w-2xl mx-auto">
-            Выберите категорию для просмотра документов
-          </p>
-        </div>
+    <div className="bg-[#F8FAFC]">
+      <DarkHero
+        breadcrumbs={[{ label: DOCUMENTS_PAGE.breadcrumb }]}
+        tag={DOCUMENTS_PAGE.tag}
+        title={DOCUMENTS_PAGE.title}
+        subtitle={DOCUMENTS_PAGE.subtitle}
+        aside={
+          <div className="space-y-3">
+            <HeroStatCard
+              icon="folder_copy"
+              title={`${documentsTotal} ${pluralize(documentsTotal, ['регламент', 'регламента', 'регламентов'])}`}
+              caption={`${kitsCount} ${pluralize(kitsCount, ['отраслевой комплект', 'отраслевых комплекта', 'отраслевых комплектов'])}`}
+            />
+            <HeroStatCard
+              icon="verified"
+              tone="emerald"
+              title={`${catalog.length} ${pluralize(catalog.length, ['стандарт', 'стандарта', 'стандартов'])}`}
+              caption="Образец перед покупкой"
+            />
+          </div>
+        }
+      >
+        <HeroSearch
+          value={searchInput}
+          onChange={setSearchInput}
+          onSubmit={() => updateSearch(searchInput.trim())}
+          placeholder={DOCUMENTS_PAGE.searchPlaceholder}
+          buttonLabel="Найти регламент"
+        />
+      </DarkHero>
 
-        {/* Filters */}
-        <div className="max-w-4xl mx-auto mb-12">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Search */}
-            <div className="relative">
-              <input
-                type="text"
-                placeholder="Поиск категорий..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full px-4 py-3 pl-12 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
+      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+        {loading ? (
+          <CardSkeletonGrid itemClassName="h-72" />
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => setReloadKey((key) => key + 1)} />
+        ) : search ? (
+          searching && !results ? (
+            <CardSkeletonGrid itemClassName="h-72" />
+          ) : (
+          <>
+            <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">
+                  Результаты поиска
+                  <span className="ml-2 text-base font-medium text-slate-400">{results?.total ?? 0}</span>
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">По запросу «{search}»</p>
+              </div>
+              <ActiveFilterChip label={`«${search}»`} onClear={() => updateSearch('')} />
+            </div>
+            {searchResults.length === 0 ? (
+              <EmptyState
+                icon="search_off"
+                title="Документы не найдены"
+                description="Попробуйте изменить запрос или закажите разработку документа под ваше предприятие."
               />
-              <svg
-                className="absolute left-4 top-3.5 w-5 h-5 text-gray-400"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                />
-              </svg>
-            </div>
-
-            {/* Category Filter */}
-            <div>
-              <select
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
-              >
-                <option value="all">Все категории</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.name}>
-                    {cat.name}
-                  </option>
+            ) : (
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {searchResults.map((document) => (
+                  <DocumentCard
+                    key={document.id}
+                    document={document}
+                    status={actions.orderStatus(document)}
+                    onPreview={actions.openPreview}
+                    onBuy={actions.buy}
+                  />
                 ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Category Pills */}
-        <div className="mb-8">
-          <div className="flex flex-wrap gap-2 justify-center">
-            <button
-              onClick={() => setSelectedCategory('all')}
-              className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${selectedCategory === 'all'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-white text-gray-700 hover:bg-gray-100 border border-gray-300'
-                }`}
-            >
-              Все ({subcategories.length})
-            </button>
-            {categories.map((cat) => {
-              const count = subcategories.filter(sub => sub.category?.name === cat.name).length;
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => setSelectedCategory(cat.name)}
-                  className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${selectedCategory === cat.name
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white text-gray-700 hover:bg-gray-100 border border-gray-300'
-                    }`}
-                >
-                  {cat.name} ({count})
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Results Count */}
-        <div className="mb-6">
-          <p className="text-gray-600">
-            Показано {filteredSubcategories.length} из {subcategories.length} категорий
-          </p>
-        </div>
-
-        {/* Subcategories Grid */}
-        {filteredSubcategories.length === 0 ? (
-          <div className="text-center py-12 bg-white rounded-lg shadow-md">
-            <p className="text-gray-600 text-lg">Категории не найдены.</p>
-            <button
-              onClick={() => {
-                setSearchTerm('');
-                setSelectedCategory('all');
-              }}
-              className="mt-4 bg-blue-600 text-white px-6 py-2 rounded-md hover:bg-blue-700 transition-colors"
-            >
-              Очистить фильтры
-            </button>
-          </div>
+              </div>
+            )}
+            <Pagination currentPage={page} totalPages={results?.last_page ?? 1} onPageChange={(next) => updateParams({ page: next })} />
+          </>
+          )
+        ) : catalog.length === 0 ? (
+          <EmptyState icon="folder_off" title="Документы пока не добавлены" description="Загляните позже или оставьте заявку на разработку." />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {filteredSubcategories.map((subcategory) => (
-              <SubcategoryCard key={subcategory.id} subcategory={subcategory} />
-            ))}
+          <div className="grid grid-cols-1 gap-10 lg:grid-cols-[240px_minmax(0,1fr)]">
+            <aside className="hidden lg:block">
+              <div className="sticky top-24 rounded-2xl border border-slate-200 bg-white p-4">
+                <p className="mb-2 px-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">Стандарты</p>
+                <nav className="space-y-0.5">
+                  {catalog.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => scrollToCategory(category.id)}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-brand-700"
+                    >
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${categoryTone(category.id).dot}`} />
+                      <span className="flex-1 truncate">{category.name}</span>
+                      <span className="text-xs font-semibold text-slate-400">{category.documents_count}</span>
+                    </button>
+                  ))}
+                </nav>
+              </div>
+            </aside>
+
+            <div className="min-w-0 space-y-14">
+              {catalog.map((category) => (
+                <section key={category.id} id={`category-${category.id}`} className="scroll-mt-24">
+                  <div className="mb-5 flex items-end justify-between gap-4 border-b border-slate-200 pb-4">
+                    <div className="flex items-center gap-3">
+                      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${categoryTone(category.id).badge}`}>
+                        <span className="material-symbols-outlined">verified_user</span>
+                      </span>
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Стандарт</p>
+                        <h2 className="text-xl font-bold text-slate-900 sm:text-2xl">{category.name}</h2>
+                      </div>
+                    </div>
+                    <span className="whitespace-nowrap text-sm font-semibold text-slate-500">
+                      {category.documents_count} {documentWord(category.documents_count)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                    {groupsOf(category).map((group) => {
+                      const more = group.total - group.documents.length;
+                      return (
+                        <article key={group.key} className="flex flex-col rounded-2xl border border-slate-200 bg-white transition-shadow hover:shadow-md">
+                          <div className="flex items-start gap-3 border-b border-slate-100 p-5">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+                              <span className="material-symbols-outlined">folder_open</span>
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              {group.slug ? (
+                                <Link
+                                  to={routeHelpers.subcategoryDetail(group.slug)}
+                                  className="block text-base font-bold leading-snug text-slate-900 hover:text-brand-700"
+                                >
+                                  {group.name}
+                                </Link>
+                              ) : (
+                                <p className="text-base font-bold leading-snug text-slate-900">{group.name}</p>
+                              )}
+                              <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">
+                                {group.description || `${group.total} ${documentWord(group.total)} в комплекте`}
+                              </p>
+                            </div>
+                          </div>
+                          <ul className="flex-1 divide-y divide-slate-100 px-5">
+                            {group.documents.map((document) => {
+                              const status = documentStatus(document.id);
+                              return (
+                                <li key={document.id} className="flex items-center gap-3 py-3">
+                                  <span className="material-symbols-outlined text-[18px] text-slate-400">description</span>
+                                  <Link
+                                    to={routeHelpers.documentDetail(document.id)}
+                                    className="min-w-0 flex-1 truncate text-sm font-medium text-slate-700 hover:text-brand-700"
+                                    title={document.title}
+                                  >
+                                    {document.title}
+                                  </Link>
+                                  <span
+                                    className={`shrink-0 whitespace-nowrap text-xs font-bold ${
+                                      status === 'paid' ? 'text-emerald-600' : status ? 'text-amber-700' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {status === 'paid' ? 'Куплено' : status ? 'Заказан' : formatPrice(document.price)}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          {group.slug && (
+                            <Link
+                              to={routeHelpers.subcategoryDetail(group.slug)}
+                              className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-sm font-semibold text-brand-700 hover:bg-brand-50"
+                            >
+                              {more > 0 ? `Ещё ${more} ${documentWord(more)}` : 'Открыть комплект'}
+                              <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                            </Link>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
           </div>
         )}
-      </div>
+      </section>
+
+      <LeadRequestSection {...DOCUMENTS_LEAD} />
+
+      <DocumentPreviewModal
+        document={actions.previewDocument}
+        status={actions.previewDocument ? actions.orderStatus(actions.previewDocument) : null}
+        onClose={actions.closePreview}
+        onBuy={(document) => {
+          actions.closePreview();
+          actions.buy(document);
+        }}
+      />
+      <Toast message={actions.message} onClose={actions.clearMessage} />
     </div>
   );
 };

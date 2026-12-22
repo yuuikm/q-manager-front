@@ -49,6 +49,8 @@ export const newsAPI = {
     category?: string;
     search?: string;
     featured?: boolean;
+    per_page?: number;
+    exclude?: number;
   }): Promise<NewsResponse> {
     const url = new URL(NEWS_ENDPOINTS.GET_NEWS);
     
@@ -56,6 +58,8 @@ export const newsAPI = {
     if (params?.category) url.searchParams.append('category', params.category);
     if (params?.search) url.searchParams.append('search', params.search);
     if (params?.featured !== undefined) url.searchParams.append('featured', params.featured.toString());
+    if (params?.per_page) url.searchParams.append('per_page', params.per_page.toString());
+    if (params?.exclude) url.searchParams.append('exclude', params.exclude.toString());
 
     const response = await fetch(url.toString(), {
       headers: {

@@ -41,18 +41,24 @@ const Register: FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-8">
         <div className="text-center">
-          <h2 className="mt-6 text-3xl font-extrabold text-gray-900">
+          <Link to="/" className="inline-flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-700 text-white shadow-sm shadow-brand-700/30">
+              <span className="material-symbols-outlined text-[22px]">verified</span>
+            </span>
+            <span className="text-xl font-bold tracking-tight text-slate-900">Q-Manager</span>
+          </Link>
+          <h2 className="mt-8 text-3xl font-bold tracking-tight text-slate-900">
             Создать аккаунт
           </h2>
-          <p className="mt-2 text-sm text-gray-600">
+          <p className="mt-2 text-sm text-slate-600">
             Заполните форму для регистрации
           </p>
         </div>
 
-        <div className="bg-white py-8 px-6 shadow-xl rounded-xl border border-gray-100">
+        <div className="bg-white py-8 px-6 shadow-xl rounded-xl border border-slate-100">
           {(error || submitError) && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
               <div className="flex items-center">
@@ -77,10 +83,10 @@ const Register: FC = () => {
           <div className="mt-6">
             <div className="relative">
               <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-gray-200" />
+                <div className="w-full border-t border-slate-200" />
               </div>
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-500">или</span>
+                <span className="px-2 bg-white text-slate-500">или</span>
               </div>
             </div>
           </div>
@@ -88,7 +94,7 @@ const Register: FC = () => {
           <div className="mt-6 text-center">
             <Link 
               to={links.login}
-              className="font-medium text-indigo-600 hover:text-indigo-500 transition-colors duration-200"
+              className="font-medium text-brand-700 hover:text-brand-500 transition-colors duration-200"
             >
               Уже зарегистрированы? Войдите в аккаунт
             </Link>
@@ -96,9 +102,9 @@ const Register: FC = () => {
         </div>
 
         <div className="text-center">
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-slate-500">
             Регистрируясь, вы соглашаетесь с{' '}
-            <a href="#" className="text-indigo-600 hover:text-indigo-500 transition-colors duration-200">
+            <a href="#" className="text-brand-700 hover:text-brand-500 transition-colors duration-200">
               условиями использования
             </a>
           </p>

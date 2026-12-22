@@ -26,13 +26,20 @@ export interface CertificateVerification {
   user: { first_name: string | null; last_name: string | null; username: string };
 }
 
+export type CourseFormat = 'online' | 'offline' | 'self_learning';
+
 export interface Course {
   id: number;
   title: string;
   slug: string;
   description: string;
   content: string;
-  price: number;
+  price: number | string;
+  type?: CourseFormat[] | CourseFormat | null;
+  schedule?: string | null;
+  current_students?: number;
+  views_count?: number;
+  enrollments_count?: number;
   featured_image?: string;
   max_students?: number;
   duration_hours?: number;
@@ -55,6 +62,9 @@ export interface Course {
     last_name?: string;
   };
   materials?: CourseMaterial[];
+  tests?: { id: number }[];
+  materials_count?: number;
+  tests_count?: number;
 }
 
 export interface CourseMaterial {
@@ -124,6 +134,8 @@ export const coursesAPI = {
     search?: string;
     featured?: boolean;
     type?: string;
+    per_page?: number;
+    exclude?: number;
   }): Promise<CourseResponse> {
     const url = new URL(COURSE_ENDPOINTS.GET_COURSES);
     
@@ -132,6 +144,8 @@ export const coursesAPI = {
     if (params?.search) url.searchParams.append('search', params.search);
     if (params?.featured !== undefined) url.searchParams.append('featured', params.featured.toString());
     if (params?.type) url.searchParams.append('type', params.type);
+    if (params?.per_page) url.searchParams.append('per_page', params.per_page.toString());
+    if (params?.exclude) url.searchParams.append('exclude', params.exclude.toString());
 
     const response = await fetch(url.toString(), {
       headers: {
@@ -178,10 +192,12 @@ export const coursesAPI = {
   },
 
   async getCourseMaterials(courseId: number): Promise<CourseMaterial[]> {
+    const token = localStorage.getItem('auth_token');
     const response = await fetch(`${COURSE_ENDPOINTS.GET_COURSE_MATERIALS}/${courseId}/materials`, {
       headers: {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     });
 

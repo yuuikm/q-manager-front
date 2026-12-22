@@ -9,6 +9,10 @@ import App from 'pages/App.tsx';
 import Header from 'pages/layout/Header';
 import Footer from 'pages/layout/Footer';
 import FaqBotWidget from 'components/FaqBotWidget';
+import { LeadModalProvider } from 'components/shared/LeadModal';
+import { OrdersProvider } from 'hooks/useOrders';
+import SeoManager from 'components/seo/SeoManager';
+import { loadDeferredAnalytics } from 'utils/analytics';
 
 function LayoutWrapper() {
   const location = useLocation();
@@ -16,15 +20,23 @@ function LayoutWrapper() {
                           location.pathname === '/register' || 
                           location.pathname.startsWith('/learn');
 
-  // SPA Route tracking for Yandex.Metrika
   useEffect(() => {
-    if (typeof window !== 'undefined' && typeof (window as any).ym === 'function') {
-      (window as any).ym(95516632, 'hit', window.location.href);
-    }
-  }, [location.pathname, location.search]);
+    window.history.scrollRestoration = 'manual';
+  }, []);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [location.pathname]);
+
+  useEffect(() => {
+    loadDeferredAnalytics();
+  }, []);
 
   return (
+    <OrdersProvider>
+    <LeadModalProvider>
     <div className="flex flex-col min-h-screen">
+      <SeoManager />
       {!isImmersivePage && <Header />}
       <main className={!isImmersivePage ? 'pt-16 flex-grow' : 'flex-grow'}>
         <App />
@@ -32,6 +44,8 @@ function LayoutWrapper() {
       {!isImmersivePage && <Footer />}
       <FaqBotWidget />
     </div>
+    </LeadModalProvider>
+    </OrdersProvider>
   );
 }
 

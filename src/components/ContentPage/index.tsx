@@ -1,7 +1,8 @@
-// libraries
 import { type FC } from 'react';
+import Breadcrumbs from 'components/ui/Breadcrumbs';
+import { useLeadModal } from 'components/shared/LeadModal';
+import { HEADER_COMPANY_INFO, HEADER_PHONE } from 'pages/layout/Header/config';
 
-// Types
 interface ContentSection {
   id: string;
   title?: string;
@@ -38,6 +39,11 @@ interface ContentPageProps {
   backgroundColor?: string;
 }
 
+const ACTIVITY_ICONS = ['fact_check', 'description', 'groups', 'search_check', 'verified', 'trending_up', 'school', 'handshake', 'insights'];
+
+const SectionTitle: FC<{ title?: string }> = ({ title }) =>
+  title ? <h2 className="mb-5 text-2xl font-bold tracking-tight text-slate-900">{title}</h2> : null;
+
 const ContentPage: FC<ContentPageProps> = ({
   heroTitle,
   heroSubtitle,
@@ -46,90 +52,47 @@ const ContentPage: FC<ContentPageProps> = ({
   activities,
   values,
   contactInfo,
-  backgroundColor = 'bg-gray-50'
 }) => {
+  const { openLeadModal } = useLeadModal();
+  const contactSection = sections.find((section) => section.type === 'contact');
+  const bodySections = sections.filter((section) => section.type !== 'contact');
+
   const renderSection = (section: ContentSection) => {
     switch (section.type) {
-      case 'paragraph':
-        return (
-          <div key={section.id} className="mb-8">
-            {section.title && (
-              <h2 className="text-2xl font-bold mb-4 text-blue-600">
-                {section.title}
-              </h2>
-            )}
-            {section.subtitle && (
-              <h3 className="text-xl font-semibold mb-3 text-gray-800">
-                {section.subtitle}
-              </h3>
-            )}
-            {section.content && (
-              <p className="text-gray-700 leading-relaxed">
-                {section.content}
-              </p>
-            )}
-          </div>
-        );
-
       case 'mission':
         return (
-          <div key={section.id} className="mb-8">
-            <h2 className="text-2xl font-bold mb-6 text-blue-600">
-              {section.title}
-            </h2>
-            <div className="bg-white p-6 rounded-lg shadow-md">
-              <ul className="space-y-4">
-                {section.content && section.content.split('\n').map((point, index) => (
-                  <li key={index} className="flex items-start">
-                    <svg
-                      className="w-5 h-5 text-green-500 mr-3 mt-0.5 flex-shrink-0"
-                      fill="currentColor"
-                      viewBox="0 0 20 20"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                    <span className="text-gray-700">{point.trim()}</span>
+          <section key={section.id}>
+            <SectionTitle title={section.title} />
+            <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {section.content
+                ?.split('\n')
+                .filter((point) => point.trim())
+                .map((point) => (
+                  <li key={point} className="flex gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm leading-relaxed text-slate-700 shadow-sm">
+                    <span className="material-symbols-outlined shrink-0 text-[20px] text-brand-700">check_circle</span>
+                    {point.trim()}
                   </li>
                 ))}
-              </ul>
-            </div>
-          </div>
+            </ul>
+          </section>
         );
 
       case 'values':
         return (
-          <div key={section.id} className="mb-8">
-            <h2 className="text-2xl font-bold mb-6 text-blue-600">
-              {section.title}
-            </h2>
+          <section key={section.id}>
+            <SectionTitle title={section.title} />
             {values && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {values.map((value, index) => (
-                  <div key={index} className="bg-white p-6 rounded-lg shadow-md">
-                    <h3 className="text-lg font-semibold mb-3 text-gray-800">
-                      {value.title}
-                    </h3>
-                    <p className="text-gray-700 mb-4">{value.description}</p>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {values.map((value) => (
+                  <div key={value.title} className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                    <h3 className="text-base font-bold text-slate-900">{value.title}</h3>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{value.description}</p>
                     {value.points && (
-                      <ul className="space-y-2">
-                        {value.points.map((point, pointIndex) => (
-                          <li key={pointIndex} className="flex items-start">
-                            <svg
-                              className="w-4 h-4 text-blue-500 mr-2 mt-0.5 flex-shrink-0"
-                              fill="currentColor"
-                              viewBox="0 0 20 20"
-                            >
-                              <path
-                                fillRule="evenodd"
-                                d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                                clipRule="evenodd"
-                              />
-                            </svg>
-                            <span className="text-gray-600 text-sm">{point}</span>
+                      <ul className="mt-4 space-y-2">
+                        {value.points.map((point) => (
+                          <li key={point} className="flex gap-2 text-sm text-slate-600">
+                            <span className="material-symbols-outlined shrink-0 text-[18px] text-brand-600">check</span>
+                            {point}
                           </li>
                         ))}
                       </ul>
@@ -138,122 +101,140 @@ const ContentPage: FC<ContentPageProps> = ({
                 ))}
               </div>
             )}
-          </div>
+          </section>
         );
 
       case 'activities':
         return (
-          <div key={section.id} className="mb-8">
-            <h2 className="text-2xl font-bold mb-6 text-blue-600">
-              {section.title}
-            </h2>
+          <section key={section.id}>
+            <SectionTitle title={section.title} />
             {activities && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {activities.map((activity, index) => (
-                  <div key={index} className="bg-white p-6 rounded-lg shadow-md hover:shadow-lg transition-shadow">
-                    <h3 className="text-lg font-semibold mb-3 text-gray-800">
-                      {activity.title}
-                    </h3>
-                    <p className="text-gray-700">{activity.description}</p>
+                  <div
+                    key={activity.title}
+                    className="group rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-all hover:border-brand-200 hover:shadow-md"
+                  >
+                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                      <span className="material-symbols-outlined text-[22px]">
+                        {ACTIVITY_ICONS[index % ACTIVITY_ICONS.length]}
+                      </span>
+                    </div>
+                    <h3 className="text-base font-bold leading-snug text-slate-900">{activity.title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{activity.description}</p>
                   </div>
                 ))}
               </div>
             )}
-          </div>
-        );
-
-      case 'contact':
-        return (
-          <div key={section.id} className="mb-8">
-            <h2 className="text-2xl font-bold mb-6 text-blue-600">
-              {section.title}
-            </h2>
-            <div className="bg-blue-600 text-white p-8 rounded-lg">
-              <div className="max-w-2xl">
-                <h3 className="text-xl font-semibold mb-4">
-                  {section.subtitle}
-                </h3>
-                {section.content && <p className="mb-6">{section.content}</p>}
-                
-                {contactInfo && (
-                  <div className="space-y-3">
-                    {contactInfo.phone && (
-                      <div className="flex items-center">
-                        <svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                          <path d="M2 3a1 1 0 011-1h2.153a1 1 0 01.986.836l.74 4.435a1 1 0 01-.54 1.06l-1.548.773a11.037 11.037 0 006.105 6.105l.774-1.548a1 1 0 011.059-.54l4.435.74a1 1 0 01.836.986V17a1 1 0 01-1 1h-2C7.82 18 2 12.18 2 5V3z" />
-                        </svg>
-                        <span>{contactInfo.phone}</span>
-                      </div>
-                    )}
-                    {contactInfo.email && (
-                      <div className="flex items-center">
-                        <svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                          <path d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0016 4H4a2 2 0 00-1.997 1.884z" />
-                          <path d="M18 8.118l-8 4-8-4V14a2 2 0 002 2h12a2 2 0 002-2V8.118z" />
-                        </svg>
-                        <span>{contactInfo.email}</span>
-                      </div>
-                    )}
-                    {contactInfo.address && (
-                      <div className="flex items-center">
-                        <svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                          <path fillRule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clipRule="evenodd" />
-                        </svg>
-                        <span>{contactInfo.address}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          </section>
         );
 
       default:
         return (
-          <div key={section.id} className="mb-8">
-            {section.content && (
-              <p className="text-gray-700 leading-relaxed">
-                {section.content}
-              </p>
-            )}
-          </div>
+          <section key={section.id}>
+            <SectionTitle title={section.title} />
+            {section.subtitle && <h3 className="mb-3 text-lg font-semibold text-slate-800">{section.subtitle}</h3>}
+            {section.content && <p className="text-base leading-relaxed text-slate-600">{section.content}</p>}
+          </section>
         );
     }
   };
 
+  const phone = contactInfo?.phone ?? HEADER_COMPANY_INFO.phone;
+  const address = contactInfo?.address ?? HEADER_COMPANY_INFO.address;
+
   return (
-    <div className={`min-h-screen ${backgroundColor}`}>
-      {/* Hero Section */}
-      <section className="relative py-16 bg-gradient-to-r from-blue-600 to-blue-800 text-white">
-        {heroImage && (
-          <div 
-            className="absolute inset-0 bg-cover bg-center opacity-20"
-            style={{ backgroundImage: `url(${heroImage})` }}
-          />
-        )}
-        <div className="container mx-auto px-4 relative z-10">
-          <div className="max-w-4xl mx-auto text-center">
-            <h1 className="text-4xl md:text-5xl font-bold mb-6">
+    <div className="bg-[#F8FAFC]">
+      <Breadcrumbs items={[{ label: heroTitle }]} />
+      <section className="relative overflow-hidden border-b border-slate-200 bg-white">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-100/60 blur-3xl" />
+        <div className="relative mx-auto grid max-w-7xl grid-cols-1 items-center gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:px-8 lg:py-14">
+          <div className="lg:col-span-7">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-100 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-brand-600" />
+              ТОО «ИнтерСерт Консалтинг ЦентрАзия»
+            </span>
+            <h1 className="mt-4 text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
               {heroTitle}
             </h1>
-            {heroSubtitle && (
-              <p className="text-xl md:text-2xl opacity-90">
-                {heroSubtitle}
-              </p>
-            )}
+            {heroSubtitle && <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">{heroSubtitle}</p>}
+            <div className="mt-7 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => openLeadModal({ title: 'Получить консультацию', context: heroTitle, source: 'content_page' })}
+                className="inline-flex items-center gap-2 rounded-lg bg-brand-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-800"
+              >
+                Получить консультацию
+                <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+              </button>
+              <a
+                href={`tel:${HEADER_PHONE.raw}`}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100"
+              >
+                <span className="material-symbols-outlined text-[18px] text-brand-600">call</span>
+                {HEADER_PHONE.display}
+              </a>
+            </div>
           </div>
+          {heroImage && (
+            <div className="relative hidden h-80 overflow-hidden rounded-2xl shadow-xl shadow-slate-200 lg:col-span-5 lg:block">
+              <img src={heroImage} alt="" className="h-full w-full object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-900/40 to-transparent" />
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Content Sections */}
-      <section className="py-16">
-        <div className="container mx-auto px-4">
-          <div className="max-w-4xl mx-auto">
-            {sections.map(renderSection)}
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:px-8">
+        <div className="space-y-12 lg:col-span-8">{bodySections.map(renderSection)}</div>
+
+        <aside className="lg:col-span-4">
+          <div className="space-y-5 lg:sticky lg:top-24">
+            <div className="overflow-hidden rounded-2xl bg-gradient-to-br from-brand-800 via-brand-900 to-brand-950 p-6 text-white shadow-lg">
+              <span className="material-symbols-outlined text-[28px] text-brand-300">support_agent</span>
+              <h3 className="mt-3 text-lg font-bold">{contactSection?.subtitle || contactSection?.title || 'Нужна консультация?'}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                {contactSection?.content || 'Расскажите о задаче — подберём программу обучения или формат консалтинга под ваше предприятие.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => openLeadModal({ context: heroTitle, source: 'content_page' })}
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg bg-white py-2.5 text-sm font-semibold text-brand-800 transition-colors hover:bg-brand-50"
+              >
+                Оставить заявку
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Контакты</h3>
+              <ul className="mt-4 space-y-4 text-sm">
+                <li className="flex gap-3">
+                  <span className="material-symbols-outlined text-[20px] text-brand-700">call</span>
+                  <a href={`tel:${HEADER_PHONE.raw}`} className="font-semibold text-slate-900 hover:text-brand-700">
+                    {phone}
+                  </a>
+                </li>
+                {contactInfo?.email && (
+                  <li className="flex gap-3">
+                    <span className="material-symbols-outlined text-[20px] text-brand-700">mail</span>
+                    <a href={`mailto:${contactInfo.email}`} className="font-semibold text-slate-900 hover:text-brand-700">
+                      {contactInfo.email}
+                    </a>
+                  </li>
+                )}
+                <li className="flex gap-3">
+                  <span className="material-symbols-outlined text-[20px] text-brand-700">location_on</span>
+                  <span className="text-slate-700">{address}</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="material-symbols-outlined text-[20px] text-brand-700">schedule</span>
+                  <span className="text-slate-700">{HEADER_COMPANY_INFO.schedule}</span>
+                </li>
+              </ul>
+            </div>
           </div>
-        </div>
-      </section>
+        </aside>
+      </div>
     </div>
   );
 };

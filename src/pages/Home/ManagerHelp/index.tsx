@@ -1,74 +1,58 @@
-import { type FC } from 'react';
+import { type FC, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  MANAGER_HELP_HEADER,
-  MANAGER_HELP_ITEMS,
-  type ManagerHelpItem,
-} from './config';
+import { managerHelpAPI, type ManagerHelpItem } from 'api/managerHelp';
+import ManagerHelpCard from 'components/cards/ManagerHelpCard';
+import { CardSkeletonGrid } from 'components/ui/StateBlocks';
+import { MANAGER_HELP_HEADER } from './config';
 
 const ManagerHelp: FC = () => {
+  const [items, setItems] = useState<ManagerHelpItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    managerHelpAPI
+      .getHelps({ per_page: 3 })
+      .then((page) => {
+        setItems(page.data.slice(0, 3));
+        setTotal(page.total);
+      })
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (!loading && items.length === 0) return null;
+
   return (
-    <section className="py-14 bg-[#F8FAFC] border-b border-slate-200" id="manager-help">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+    <section className="border-b border-slate-200 bg-white py-16" id="manager-help">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-brand-700">
-              {MANAGER_HELP_HEADER.tag}
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tracking-tight">
-              {MANAGER_HELP_HEADER.title}
-            </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              {MANAGER_HELP_HEADER.subtitle}
-            </p>
+            <span className="text-xs font-bold uppercase tracking-wider text-brand-700">{MANAGER_HELP_HEADER.tag}</span>
+            <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{MANAGER_HELP_HEADER.title}</h2>
+            <p className="mt-1 text-sm text-slate-600">{MANAGER_HELP_HEADER.subtitle}</p>
           </div>
           <Link
             to={MANAGER_HELP_HEADER.allLinkPath}
-            className="text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 flex items-center gap-1 group"
+            className="group flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-800"
           >
-            <span>{MANAGER_HELP_HEADER.allLinkText}</span>
-            <span className="material-symbols-outlined text-[16px] group-hover:translate-x-0.5 transition-transform">
+            {MANAGER_HELP_HEADER.allLinkText}
+            {total ? ` (${total})` : ''}
+            <span className="material-symbols-outlined text-[18px] transition-transform group-hover:translate-x-0.5">
               arrow_forward
             </span>
           </Link>
         </div>
 
-        {/* 4 Cards Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {MANAGER_HELP_ITEMS.map((item: ManagerHelpItem) => (
-            <div
-              key={item.id}
-              className="bg-white border border-slate-200 rounded-xl p-5 hover:border-brand-300 hover:shadow-md transition-all flex flex-col justify-between group"
-            >
-              <div>
-                <div
-                  className={`w-10 h-10 rounded-lg ${item.iconBgClass} ${item.iconColorClass} flex items-center justify-center mb-3`}
-                >
-                  <span className="material-symbols-outlined text-[20px]">{item.icon}</span>
-                </div>
-
-                <h3 className="text-base font-bold text-slate-900 mb-1.5 leading-snug">
-                  {item.title}
-                </h3>
-
-                <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-                  {item.description}
-                </p>
-              </div>
-
-              <Link
-                to={item.path}
-                className="text-xs font-semibold text-brand-700 hover:underline flex items-center gap-1 pt-3 border-t border-slate-100"
-              >
-                <span>{item.actionLabel}</span>
-                <span className="material-symbols-outlined text-[16px]">
-                  {item.actionIcon}
-                </span>
-              </Link>
-            </div>
-          ))}
-        </div>
+        {loading ? (
+          <CardSkeletonGrid count={3} itemClassName="h-96" />
+        ) : (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {items.map((item) => (
+              <ManagerHelpCard key={item.id} item={item} />
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

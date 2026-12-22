@@ -1,37 +1,47 @@
-import { type FC, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { newsAPI, type NewsItem } from 'api/news';
-import ContentCard, { type ContentCardData } from 'components/shared/ContentCard';
+import { type FC, useState, useEffect, useCallback } from 'react';
+import { newsAPI, type NewsItem, type NewsCategory } from 'api/news';
+import NewsCard from 'components/cards/NewsCard';
+import PageHeader from 'components/ui/PageHeader';
+import Pagination from 'components/ui/Pagination';
+import { CardSkeletonGrid, EmptyState, ErrorState } from 'components/ui/StateBlocks';
 
 const News: FC = () => {
   const [news, setNews] = useState<NewsItem[]>([]);
+  const [categories, setCategories] = useState<NewsCategory[]>([]);
+  const [category, setCategory] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const navigate = useNavigate();
 
   useEffect(() => {
-    const fetchNews = async () => {
-      try {
-        setLoading(true);
-        const response = await newsAPI.getNews({ 
-          page: currentPage 
-        });
-        setNews(response.data);
-        setTotalPages(response.last_page);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Ошибка загрузки новостей');
-      } finally {
-        setLoading(false);
-      }
-    };
+    newsAPI.getNewsCategories().then(setCategories).catch(() => setCategories([]));
+  }, []);
 
+  const fetchNews = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await newsAPI.getNews({
+        page: currentPage,
+        ...(category ? { category } : {}),
+      });
+      setNews(response.data ?? []);
+      setTotalPages(response.last_page || 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка загрузки новостей');
+    } finally {
+      setLoading(false);
+    }
+  }, [currentPage, category]);
+
+  useEffect(() => {
     fetchNews();
-  }, [currentPage]);
+  }, [fetchNews]);
 
-  const handleViewDetails = (item: ContentCardData) => {
-    navigate(`/news/${item.id}`);
+  const handleCategory = (value: string) => {
+    setCategory(value);
+    setCurrentPage(1);
   };
 
   const handlePageChange = (page: number) => {
@@ -39,106 +49,56 @@ const News: FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  if (loading && news.length === 0) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-6xl mx-auto">
-            <h1 className="text-3xl font-bold text-center mb-12">Все новости</h1>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-              {[...Array(6)].map((_, index) => (
-                <div key={index} className="bg-gray-200 animate-pulse rounded-lg h-64"></div>
+  const [lead, ...rest] = news;
+  const showLead = currentPage === 1 && !category && lead;
+
+  return (
+    <div className="bg-[#F8FAFC]">
+      <PageHeader
+        tag="События и стандартизация"
+        title="Новости и изменения стандартов"
+        subtitle="Обновления международных стандартов ISO, события учебного центра и практические материалы для специалистов по качеству."
+        breadcrumbs={[{ label: 'Новости' }]}
+      >
+        {categories.length > 0 && (
+          <div className="no-scrollbar mt-8 flex gap-2 overflow-x-auto">
+            {[{ id: 0, name: 'Все новости', value: '' }, ...categories.map((c) => ({ id: c.id, name: c.name, value: c.name }))].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleCategory(item.value)}
+                className={`shrink-0 rounded-lg border px-3.5 py-2 text-sm font-semibold transition-colors ${
+                  category === item.value
+                    ? 'border-brand-700 bg-brand-700 text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-brand-200 hover:text-brand-700'
+                }`}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </PageHeader>
+
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        {loading ? (
+          <CardSkeletonGrid count={6} itemClassName="h-80" />
+        ) : error ? (
+          <ErrorState message={error} onRetry={fetchNews} />
+        ) : news.length === 0 ? (
+          <EmptyState icon="newspaper" title="Новостей пока нет" description="Загляните позже — мы регулярно публикуем обновления." />
+        ) : (
+          <div className="space-y-6">
+            {showLead && <NewsCard item={lead} featured />}
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {(showLead ? rest : news).map((item) => (
+                <NewsCard key={item.id} item={item} />
               ))}
             </div>
           </div>
-        </div>
-      </div>
-    );
-  }
+        )}
 
-  if (error) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-6xl mx-auto">
-            <h1 className="text-3xl font-bold text-center mb-12">Все новости</h1>
-            <div className="text-center text-red-600">
-              <p>{error}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-12">
-            <h1 className="text-3xl font-bold mb-4">Все новости</h1>
-            <p className="text-gray-600 max-w-2xl mx-auto">
-              Будьте в курсе последних событий в области менеджмента качества и сертификации
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {news.map((item) => (
-              <ContentCard
-                key={item.id}
-                item={item as ContentCardData}
-                type="news"
-                onViewDetails={handleViewDetails}
-              />
-            ))}
-          </div>
-
-          {news.length === 0 && (
-            <div className="text-center py-12">
-              <p className="text-gray-500 text-lg">Новости пока не добавлены</p>
-            </div>
-          )}
-
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex justify-center mt-12">
-              <div className="flex space-x-2">
-                <button
-                  onClick={() => handlePageChange(currentPage - 1)}
-                  disabled={currentPage === 1}
-                  className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-                >
-                  Назад
-                </button>
-                
-                {[...Array(totalPages)].map((_, index) => {
-                  const page = index + 1;
-                  return (
-                    <button
-                      key={page}
-                      onClick={() => handlePageChange(page)}
-                      className={`px-4 py-2 border rounded-lg ${
-                        currentPage === page
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'border-gray-300 hover:bg-gray-50'
-                      }`}
-                    >
-                      {page}
-                    </button>
-                  );
-                })}
-                
-                <button
-                  onClick={() => handlePageChange(currentPage + 1)}
-                  disabled={currentPage === totalPages}
-                  className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-                >
-                  Вперед
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={handlePageChange} />
       </div>
     </div>
   );

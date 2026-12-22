@@ -1,346 +1,441 @@
-import { type FC, useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { fields, initialValues, validationSchema } from './config';
-import FormWrapper from 'shared/FormWrapper';
-import { ROUTES } from 'constants/routes';
-import { useAppSelector } from 'store/hooks';
+import { type FC, type FormEvent, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import type { Course, CourseFormat } from 'api/courses';
+import { ConsentCheckbox, leadInputClass } from 'components/shared/LeadForm';
+import Breadcrumbs from 'components/ui/Breadcrumbs';
+import { EmptyState, PageLoader } from 'components/ui/StateBlocks';
 import { API_BASE_URL } from 'constants/endpoints';
+import { COURSE_FORMATS, getCourseFormats } from 'constants/courseFormats';
+import { ROUTES, routeHelpers } from 'constants/routes';
+import { useAppSelector } from 'store/hooks';
+import { ORDER_STATUS, type PaymentStatus, notifyOrdersChanged, useOrders } from 'hooks/useOrders';
+import { formatPrice, stripHtml } from 'utils/format';
+
+type ItemType = 'course' | 'document';
 
 interface CheckoutItem {
   id: number;
   title: string;
-  type: 'course' | 'document';
-  price: number;
+  type: ItemType;
+  price: number | string;
   description?: string;
+  category?: string;
+  formats: CourseFormat[];
 }
 
+const STEPS = [
+  { icon: 'edit_note', title: 'Заявка', text: 'Вы оставляете контактные данные' },
+  { icon: 'contract', title: 'Договор и счёт', text: 'Менеджер связывается и оформляет документы' },
+  { icon: 'lock_open', title: 'Доступ', text: 'После оплаты материалы открываются в личном кабинете' },
+];
+
 const Checkout: FC = () => {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { user } = useAppSelector((state: any) => state.auth);
-  const [checkoutItem, setCheckoutItem] = useState<CheckoutItem | null>(null);
+  const type = searchParams.get('type') as ItemType | null;
+  const id = Number(searchParams.get('id'));
+  const { user, isAuthenticated } = useAppSelector((state) => state.auth);
+
+  const [item, setItem] = useState<CheckoutItem | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [company, setCompany] = useState('');
+  const [notes, setNotes] = useState('');
+  const [format, setFormat] = useState<CourseFormat | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [conflictStatus, setConflictStatus] = useState<PaymentStatus | null>(null);
+  const orders = useOrders();
+  const knownStatus = type === 'course' ? orders.courseStatus(id) : type === 'document' ? orders.documentStatus(id) : null;
+  const existingStatus = submitted ? null : conflictStatus ?? knownStatus;
 
   useEffect(() => {
-    const type = searchParams.get('type');
-    const id = searchParams.get('id');
+    if (!user) return;
+    setFirstName((value) => value || user.first_name || '');
+    setLastName((value) => value || user.last_name || '');
+    setEmail((value) => value || user.email || '');
+    setPhone((value) => value || user.phone || '');
+  }, [user]);
 
-    if (!type || !id) {
-      setError('Неверные параметры заказа');
+  useEffect(() => {
+    if ((type !== 'course' && type !== 'document') || !id) {
+      setLoadError('Неверные параметры заявки');
       setLoading(false);
       return;
     }
+    let cancelled = false;
+    setLoading(true);
+    fetch(`${API_BASE_URL}/${type === 'course' ? 'courses' : 'documents'}/${id}`, { headers: { Accept: 'application/json' } })
+      .then((response) => {
+        if (!response.ok) throw new Error(type === 'course' ? 'Курс не найден' : 'Документ не найден');
+        return response.json();
+      })
+      .then((data) => {
+        if (cancelled) return;
+        const formats = type === 'course' ? getCourseFormats(data as Course) : [];
+        const requested = searchParams.get('format') as CourseFormat | null;
+        setFormat(requested && formats.includes(requested) ? requested : formats[0] ?? null);
+        setItem({
+          id: data.id,
+          title: data.title,
+          type,
+          price: data.price ?? 0,
+          description: stripHtml(data.description),
+          category: data.category?.name,
+          formats,
+        });
+      })
+      .catch((err: Error) => !cancelled && setLoadError(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [type, id, searchParams]);
 
-    if (type !== 'course' && type !== 'document') {
-      setError('Неверный тип товара');
-      setLoading(false);
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!item || !consent) return;
+    if (item.type === 'document' && !isAuthenticated) {
+      window.dispatchEvent(new CustomEvent('showAuthModal', { detail: { type: 'login' } }));
       return;
     }
-
-    fetchItemDetails(type as 'course' | 'document', parseInt(id));
-  }, [searchParams]);
-
-  const fetchItemDetails = async (type: 'course' | 'document', id: number) => {
+    setSubmitting(true);
+    setError(null);
+    const token = localStorage.getItem('auth_token');
+    const noteParts = [format ? `Формат: ${COURSE_FORMATS[format].label}` : '', notes.trim()].filter(Boolean);
     try {
-      setLoading(true);
-      setError(null);
-
-      const endpoint = type === 'course' 
-        ? `${API_BASE_URL}/courses/${id}`
-        : `${API_BASE_URL}/documents/${id}`;
-
-      const response = await fetch(endpoint);
-      
-      if (!response.ok) {
-        throw new Error('Товар не найден');
-      }
-
-      const data = await response.json();
-      
-      setCheckoutItem({
-        id: data.id,
-        title: data.title,
-        type,
-        price: data.price || 0,
-        description: data.description,
-      });
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Ошибка загрузки товара');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSubmit = async (values: typeof initialValues) => {
-    if (!checkoutItem) return;
-
-    try {
-      setSubmitting(true);
-      setError(null);
-
-      const endpoint = checkoutItem.type === 'course'
-        ? `${API_BASE_URL}/courses/${checkoutItem.id}/enroll`
-        : `${API_BASE_URL}/documents/${checkoutItem.id}/purchase`;
-
-      const token = localStorage.getItem('auth_token');
-      
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Authorization': `Bearer ${token}`,
+      const response = await fetch(
+        `${API_BASE_URL}/${item.type === 'course' ? `courses/${item.id}/enroll` : `documents/${item.id}/purchase`}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            first_name: firstName.trim(),
+            last_name: lastName.trim(),
+            phone: phone.trim(),
+            email: email.trim(),
+            company: company.trim() || null,
+            notes: noteParts.join('\n') || null,
+          }),
         },
-        body: JSON.stringify({
-          first_name: values.firstName,
-          last_name: values.lastName,
-          phone: values.phone,
-          email: values.email,
-          company: values.company || null,
-          notes: values.notes || null,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Ошибка при подаче заявки');
+      );
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 409) {
+        setConflictStatus((data.payment_status as PaymentStatus) || 'created');
+        setError(data.message || null);
+        return;
       }
-
+      if (!response.ok) {
+        const firstError = data.errors ? (Object.values(data.errors)[0] as string[])[0] : null;
+        throw new Error(firstError || data.message || 'Не удалось отправить заявку');
+      }
       setSubmitted(true);
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Произошла ошибка при подаче заявки');
+      notifyOrdersChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось отправить заявку');
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (loading) {
+  if (loading) return <PageLoader />;
+
+  if (loadError || !item) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <EmptyState
+          icon="error"
+          title={loadError ?? 'Заявка недоступна'}
+          description="Вернитесь в каталог и выберите курс или документ."
+          action={
+            <Link to={ROUTES.COURSES} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">
+              Каталог курсов
+            </Link>
+          }
+        />
       </div>
     );
   }
 
-  if (error && !checkoutItem) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center px-4">
-        <div className="max-w-md w-full text-center">
-          <div className="bg-white py-8 px-6 shadow-xl rounded-xl border border-gray-100">
-            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
-              <div className="flex items-center justify-center">
-                <svg className="w-8 h-8 text-red-400 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                </svg>
-                <span className="text-red-800 font-medium">{error}</span>
-              </div>
-            </div>
-            <button
-              onClick={() => navigate(ROUTES.HOME)}
-              className="w-full bg-indigo-600 text-white py-3 px-4 rounded-lg hover:bg-indigo-700 transition-colors"
-            >
-              Вернуться на главную
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Success state after submission
-  if (submitted) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center px-4">
-        <div className="max-w-lg w-full text-center">
-          <div className="bg-white py-10 px-8 shadow-xl rounded-2xl border border-gray-100">
-            <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
-              <svg className="w-10 h-10 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-            </div>
-            <h2 className="text-2xl font-bold text-gray-900 mb-3">
-              Заявка успешно отправлена!
-            </h2>
-            <p className="text-gray-600 mb-2">
-              Ваша заявка на {checkoutItem?.type === 'course' ? 'курс' : 'документ'} «{checkoutItem?.title}» принята.
-            </p>
-            <p className="text-gray-500 text-sm mb-8">
-              Наш менеджер свяжется с вами в ближайшее время для уточнения деталей и оформления договора. 
-              Вы можете отслеживать статус заявки в своём профиле.
-            </p>
-
-            <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-8">
-              <h3 className="text-sm font-semibold text-blue-800 mb-2">Этапы обработки заявки:</h3>
-              <div className="space-y-2">
-                <div className="flex items-center text-sm">
-                  <span className="w-6 h-6 bg-green-500 text-white rounded-full flex items-center justify-center text-xs font-bold mr-3 flex-shrink-0">✓</span>
-                  <span className="text-green-700 font-medium">Заявка создана</span>
-                </div>
-                <div className="flex items-center text-sm">
-                  <span className="w-6 h-6 bg-gray-200 text-gray-500 rounded-full flex items-center justify-center text-xs font-bold mr-3 flex-shrink-0">2</span>
-                  <span className="text-gray-500">Оформление договора</span>
-                </div>
-                <div className="flex items-center text-sm">
-                  <span className="w-6 h-6 bg-gray-200 text-gray-500 rounded-full flex items-center justify-center text-xs font-bold mr-3 flex-shrink-0">3</span>
-                  <span className="text-gray-500">Оплата и получение доступа</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => navigate(ROUTES.PROFILE)}
-                className="flex-1 bg-indigo-600 text-white py-3 px-4 rounded-lg hover:bg-indigo-700 transition-colors font-medium"
-              >
-                Перейти в профиль
-              </button>
-              <button
-                onClick={() => navigate(ROUTES.HOME)}
-                className="flex-1 bg-white border border-gray-200 text-gray-700 py-3 px-4 rounded-lg hover:bg-gray-50 transition-colors font-medium"
-              >
-                На главную
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!checkoutItem) return null;
+  const isCourse = item.type === 'course';
+  const parent = isCourse
+    ? { label: 'Обучение', to: ROUTES.COURSES, detail: routeHelpers.courseDetail(item.id) }
+    : { label: 'База документов', to: ROUTES.DOCUMENTS, detail: routeHelpers.documentDetail(item.id) };
+  const canSubmit = consent && firstName.trim() && lastName.trim() && phone.trim() && email.trim() && !submitting;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-extrabold text-gray-900 mb-2">
-            Подать заявку
+    <div className="bg-[#F8FAFC]">
+      <Breadcrumbs
+        items={[
+          { label: parent.label, to: parent.to },
+          { label: item.title, to: parent.detail },
+          { label: isCourse ? 'Запись на курс' : 'Оформление заказа' },
+        ]}
+      />
+
+      <section className="relative overflow-hidden bg-slate-950 text-white">
+        <div className="pointer-events-none absolute -right-32 -top-40 h-[28rem] w-[28rem] rounded-full bg-brand-700/30 blur-3xl" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_1px_1px,rgba(148,163,184,0.12)_1px,transparent_0)] [background-size:28px_28px] [mask-image:linear-gradient(to_bottom,black,transparent)]" />
+        <div className="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-brand-200">
+            <span className="material-symbols-outlined text-[15px]">{isCourse ? 'how_to_reg' : 'shopping_bag'}</span>
+            {isCourse ? 'Запись на обучение' : 'Оформление заказа'}
+          </span>
+          <h1 className="mt-4 max-w-3xl text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">
+            {isCourse ? 'Заявка на курс' : 'Заказ документа'}
           </h1>
-          <p className="text-lg text-gray-600">
-            Заполните данные для {checkoutItem.type === 'course' ? 'записи на курс' : 'приобретения документа'}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* Order Summary */}
-          <div className="bg-white shadow-xl rounded-xl border border-gray-100 p-6">
-            <h2 className="text-xl font-semibold text-gray-900 mb-6">Детали заказа</h2>
-            
-            <div className="border border-gray-200 rounded-lg p-4 mb-6">
-              <div className="flex items-start space-x-4">
-                <div className="flex-shrink-0">
-                  <div className="w-12 h-12 bg-indigo-100 rounded-lg flex items-center justify-center">
-                    {checkoutItem.type === 'course' ? (
-                      <svg className="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                      </svg>
-                    ) : (
-                      <svg className="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                    )}
-                  </div>
-                </div>
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-1">
-                    {checkoutItem.title}
-                  </h3>
-                  <p className="text-sm text-gray-600 mb-2">
-                    {checkoutItem.type === 'course' ? 'Курс' : 'Документ'}
-                  </p>
-                  {checkoutItem.description && (
-                    <p className="text-sm text-gray-500 line-clamp-2">
-                      {checkoutItem.description}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="border-t border-gray-200 pt-4 mb-6">
-              <div className="flex justify-between items-center text-lg font-semibold">
-                <span className="text-gray-900">Стоимость:</span>
-                <span className="text-indigo-600">
-                  {checkoutItem.price > 0 ? `${checkoutItem.price}₸` : 'Бесплатно'}
+          <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {STEPS.map((step, index) => (
+              <div key={step.title} className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-4">
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    index === 0 || submitted ? 'bg-brand-600 text-white' : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[20px]">{step.icon}</span>
+                </span>
+                <span>
+                  <span className="block text-sm font-bold">
+                    {index + 1}. {step.title}
+                  </span>
+                  <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{step.text}</span>
                 </span>
               </div>
-            </div>
-
-            {/* How it works */}
-            <div className="bg-gray-50 rounded-xl p-5">
-              <h3 className="text-sm font-semibold text-gray-700 mb-3">Как это работает:</h3>
-              <div className="space-y-3">
-                <div className="flex items-start">
-                  <span className="w-6 h-6 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center text-xs font-bold mr-3 mt-0.5 flex-shrink-0">1</span>
-                  <div>
-                    <p className="text-sm font-medium text-gray-700">Подайте заявку</p>
-                    <p className="text-xs text-gray-500">Заполните контактные данные</p>
-                  </div>
-                </div>
-                <div className="flex items-start">
-                  <span className="w-6 h-6 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center text-xs font-bold mr-3 mt-0.5 flex-shrink-0">2</span>
-                  <div>
-                    <p className="text-sm font-medium text-gray-700">Оформление договора</p>
-                    <p className="text-xs text-gray-500">Менеджер свяжется с вами</p>
-                  </div>
-                </div>
-                <div className="flex items-start">
-                  <span className="w-6 h-6 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center text-xs font-bold mr-3 mt-0.5 flex-shrink-0">3</span>
-                  <div>
-                    <p className="text-sm font-medium text-gray-700">Оплата</p>
-                    <p className="text-xs text-gray-500">После оплаты вы получите доступ к материалу</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {user && (
-              <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
-                <div className="flex items-center">
-                  <svg className="w-5 h-5 text-green-400 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                  </svg>
-                  <span className="text-green-800 text-sm font-medium">
-                    Вы авторизованы как: {user.first_name} {user.last_name}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Application Form */}
-          <div className="bg-white shadow-xl rounded-xl border border-gray-100 p-6">
-            <h2 className="text-xl font-semibold text-gray-900 mb-6">Контактные данные</h2>
-            
-            {error && (
-              <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
-                <div className="flex items-center">
-                  <svg className="w-5 h-5 text-red-400 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                  </svg>
-                  <span className="text-red-800 text-sm font-medium">{error}</span>
-                </div>
-              </div>
-            )}
-
-            <FormWrapper
-              fields={fields}
-              initialValues={user ? {
-                ...initialValues,
-                firstName: user.first_name || '',
-                lastName: user.last_name || '',
-                email: user.email || '',
-              } : initialValues}
-              validationSchema={validationSchema}
-              onSubmit={handleSubmit}
-              submitText={submitting ? 'Отправка...' : 'Подать заявку'}
-            />
+            ))}
           </div>
         </div>
-      </div>
+      </section>
+
+      <section className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:px-8">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          {existingStatus ? (
+            <div className="animate-fade-in py-6 text-center">
+              <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full border ${ORDER_STATUS[existingStatus].badge}`}>
+                <span className="material-symbols-outlined text-[34px]">{ORDER_STATUS[existingStatus].icon}</span>
+              </div>
+              <h2 className="mt-5 text-2xl font-bold text-slate-900">
+                {existingStatus === 'paid'
+                  ? isCourse
+                    ? 'Вы уже записаны на этот курс'
+                    : 'Документ уже куплен'
+                  : isCourse
+                    ? 'Заявка на этот курс уже оформлена'
+                    : 'Заказ на этот документ уже оформлен'}
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-600">
+                Статус: <span className="font-semibold">{ORDER_STATUS[existingStatus].label}</span>. {error && conflictStatus ? error : ORDER_STATUS[existingStatus].hint}
+              </p>
+              <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+                {existingStatus === 'paid' && isCourse ? (
+                  <Link
+                    to={`/learn/${item.id}`}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">play_circle</span>
+                    Перейти к обучению
+                  </Link>
+                ) : isAuthenticated ? (
+                  <Link
+                    to={`${ROUTES.PROFILE}?tab=${isCourse ? 'courses' : 'documents'}`}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-700 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-800"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">account_circle</span>
+                    Открыть в личном кабинете
+                  </Link>
+                ) : null}
+                <Link
+                  to={parent.to}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Вернуться в каталог
+                </Link>
+              </div>
+            </div>
+          ) : submitted ? (
+            <div className="animate-fade-in py-6 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                <span className="material-symbols-outlined icon-filled text-[36px]">check_circle</span>
+              </div>
+              <h2 className="mt-5 text-2xl font-bold text-slate-900">Заявка отправлена</h2>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-600">
+                Менеджер свяжется с вами, чтобы подтвердить детали и оформить договор. Статус заявки
+                {isAuthenticated ? ' отображается в личном кабинете.' : ' можно отслеживать в личном кабинете после входа.'}
+              </p>
+              <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+                {isAuthenticated ? (
+                  <Link
+                    to={`${ROUTES.PROFILE}?tab=${isCourse ? 'courses' : 'documents'}`}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-700 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-800"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">account_circle</span>
+                    Личный кабинет
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('showAuthModal', { detail: { type: 'register' } }))}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-700 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-800"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">person_add</span>
+                    Создать кабинет
+                  </button>
+                )}
+                <Link
+                  to={parent.to}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Вернуться в каталог
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">Контактные данные</h2>
+                <p className="mt-1 text-sm text-slate-500">Поля со звёздочкой обязательны для заполнения</p>
+              </div>
+
+              {isCourse && item.formats.length > 1 && (
+                <div>
+                  <p className="mb-2 text-sm font-semibold text-slate-700">Формат обучения</p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {item.formats.map((option) => {
+                      const active = option === format;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => setFormat(option)}
+                          className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition-colors ${
+                            active ? 'border-brand-600 bg-brand-50 text-brand-800 ring-1 ring-brand-600' : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <span className={`material-symbols-outlined text-[20px] ${active ? 'text-brand-700' : 'text-slate-400'}`}>
+                            {COURSE_FORMATS[option].icon}
+                          </span>
+                          {COURSE_FORMATS[option].short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Имя *</span>
+                  <input value={firstName} onChange={(e) => setFirstName(e.target.value)} required className={leadInputClass} placeholder="Иван" />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Фамилия *</span>
+                  <input value={lastName} onChange={(e) => setLastName(e.target.value)} required className={leadInputClass} placeholder="Иванов" />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Телефон *</span>
+                  <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required className={leadInputClass} placeholder="+7 (700) 000-00-00" />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Email *</span>
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className={leadInputClass} placeholder="name@company.kz" />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Компания</span>
+                  <input value={company} onChange={(e) => setCompany(e.target.value)} className={leadInputClass} placeholder="Для оформления договора с юридическим лицом" />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Комментарий</span>
+                  <textarea
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    rows={3}
+                    className={`${leadInputClass} resize-none`}
+                    placeholder={isCourse ? 'Количество слушателей, удобные даты' : 'Пожелания к документу'}
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-4 border-t border-slate-100 pt-6">
+                <ConsentCheckbox checked={consent} onChange={setConsent} />
+                {!isCourse && !isAuthenticated && (
+                  <p className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                    <span className="material-symbols-outlined text-[18px]">info</span>
+                    Для покупки документа войдите в личный кабинет: файл станет доступен для скачивания там.
+                  </p>
+                )}
+                {error && (
+                  <p className="flex items-center gap-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    <span className="material-symbols-outlined text-[18px]">error</span>
+                    {error}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-5 py-3.5 text-base font-semibold text-white shadow-md shadow-brand-700/20 transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+                >
+                  <span className="material-symbols-outlined text-[20px]">{submitting ? 'progress_activity' : 'send'}</span>
+                  {submitting ? 'Отправляем...' : isCourse ? 'Записаться на курс' : 'Оформить заказ'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        <aside className="lg:sticky lg:top-24 lg:self-start">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">{isCourse ? 'Курс' : 'Документ'}</p>
+            {item.category && (
+              <span className="mt-3 inline-block rounded-md border border-brand-100 bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">
+                {item.category}
+              </span>
+            )}
+            <Link to={parent.detail} className="mt-2 block text-lg font-bold leading-snug text-slate-900 hover:text-brand-700">
+              {item.title}
+            </Link>
+            {item.description && <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-slate-600">{item.description}</p>}
+            {format && (
+              <p className="mt-4 flex items-center gap-2 text-sm text-slate-700">
+                <span className="material-symbols-outlined text-[18px] text-brand-700">{COURSE_FORMATS[format].icon}</span>
+                {COURSE_FORMATS[format].label}
+              </p>
+            )}
+            <div className="mt-5 flex items-end justify-between border-t border-slate-100 pt-5">
+              <span className="text-sm text-slate-500">Стоимость</span>
+              <span className="whitespace-nowrap text-2xl font-extrabold tracking-tight text-brand-700">{formatPrice(item.price)}</span>
+            </div>
+            <ul className="mt-5 space-y-2.5 border-t border-slate-100 pt-5 text-sm text-slate-600">
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-slate-400">description</span>
+                Договор и счёт для юридических лиц
+              </li>
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-slate-400">gavel</span>
+                <span>
+                  Условия —{' '}
+                  <Link to={ROUTES.PUBLIC_OFFER} target="_blank" className="font-semibold text-brand-700 hover:underline">
+                    публичная оферта
+                  </Link>
+                </span>
+              </li>
+              {isCourse && (
+                <li className="flex gap-2.5">
+                  <span className="material-symbols-outlined text-[18px] text-emerald-600">workspace_premium</span>
+                  Именной сертификат с QR-проверкой
+                </li>
+              )}
+            </ul>
+          </div>
+        </aside>
+      </section>
     </div>
   );
 };

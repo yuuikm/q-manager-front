@@ -1,444 +1,296 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { useAppSelector } from 'store/hooks';
-import { DOCUMENT_ENDPOINTS } from 'constants/endpoints';
-
-interface Document {
-  id: number;
-  title: string;
-  description: string;
-  category: {
-    id: number;
-    name: string;
-  } | null;
-  price: number;
-  preview_pages?: number;
-  file_name: string;
-  file_type: string;
-  file_size: number;
-  buy_number: number;
-  created_at: string;
-  creator: {
-    id: number;
-    name: string;
-    email: string;
-  };
-}
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { documentsAPI, type PublicDocument } from 'api/documents';
+import { CardSkeletonGrid, ErrorState, PageLoader } from 'components/ui/StateBlocks';
+import DocumentCard, { categoryTone, hasDocumentPreview } from 'components/cards/DocumentCard';
+import DocumentPreviewModal from 'components/shared/DocumentPreviewModal';
+import Toast from 'components/shared/Toast';
+import { useDocumentActions } from 'hooks/useDocumentActions';
+import { ROUTES, routeHelpers } from 'constants/routes';
+import Breadcrumbs from 'components/ui/Breadcrumbs';
+import { ORDER_STATUS } from 'hooks/useOrders';
+import { fileFormatIcon, fileFormatLabel, formatDate, formatFileSize, formatPrice } from 'utils/format';
 
 const DocumentDetail = () => {
-  const [document, setDocument] = useState<Document | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [showPreview, setShowPreview] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [isPurchased] = useState(false); // TODO: Implement proper purchase status check
   const { id } = useParams();
-  const navigate = useNavigate();
-  const { isAuthenticated } = useAppSelector((state: any) => state.auth);
+  const [document, setDocument] = useState<PublicDocument | null>(null);
+  const [related, setRelated] = useState<PublicDocument[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [relatedLoading, setRelatedLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const actions = useDocumentActions();
 
   useEffect(() => {
-    if (id) {
-      fetchDocument();
-    }
-  }, [id]);
-
-
-  const fetchDocument = async () => {
-    try {
-      const response = await fetch(`${DOCUMENT_ENDPOINTS.GET_DOCUMENT}/${id}`);
-      if (response.ok) {
-        const data = await response.json();
+    if (!id) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    documentsAPI
+      .getDocument(id)
+      .then((data) => {
+        if (cancelled) return;
         setDocument(data);
-      } else {
-        setError('Document not found');
-      }
-    } catch (error) {
-      console.error('Error fetching document:', error);
-      setError('Failed to load document');
-    } finally {
-      setLoading(false);
-    }
-  };
+        setRelatedLoading(true);
+        const query = data.subcategory?.id
+          ? { subcategory_id: data.subcategory.id, per_page: 4 }
+          : { category: data.category?.name, per_page: 4 };
+        documentsAPI
+          .getDocuments(query)
+          .then((page) => !cancelled && setRelated(page.data.filter((item) => item.id !== data.id).slice(0, 3)))
+          .catch(() => !cancelled && setRelated([]))
+          .finally(() => !cancelled && setRelatedLoading(false));
+      })
+      .catch((err: Error) => !cancelled && setError(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    window.scrollTo({ top: 0 });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, reloadKey]);
 
-  const formatFileSize = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
-  const formatDate = (dateString: string) => {
-    const months = [
-      'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-      'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
-    ];
-    const date = new Date(dateString);
-    return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}`;
-  };
-
-  const handlePurchase = async () => {
-    if (!document) return;
-    
-    if (!isAuthenticated) {
-      // Show authentication modal for non-logged users
-      window.dispatchEvent(new CustomEvent('showAuthModal', { detail: { type: 'login' } }));
-      return;
-    }
-    
-    // Navigate to checkout page for document purchase
-    navigate(`/checkout?type=document&id=${document.id}`);
-  };
-
-  const handlePreview = async () => {
-    if (!document) return;
-    
-    setPreviewLoading(true);
-    try {
-      const response = await fetch(`${DOCUMENT_ENDPOINTS.PREVIEW_DOCUMENT}/${document.id}/preview`);
-      
-      if (response.ok) {
-        const contentType = response.headers.get('content-type');
-        
-        if (contentType && contentType.includes('application/json')) {
-          // Non-PDF file, show message
-          const data = await response.json();
-          alert(data.message || 'Предпросмотр недоступен для этого типа файла');
-        } else {
-          // PDF file, create blob URL for preview
-          const blob = await response.blob();
-          const url = window.URL.createObjectURL(blob);
-          setPreviewUrl(url);
-          setShowPreview(true);
-        }
-      } else {
-        alert('Не удалось загрузить предпросмотр');
-      }
-    } catch (error) {
-      console.error('Preview error:', error);
-      alert('Произошла ошибка при загрузке предпросмотра');
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  const closePreview = () => {
-    setShowPreview(false);
-    if (previewUrl) {
-      window.URL.revokeObjectURL(previewUrl);
-      setPreviewUrl(null);
-    }
-  };
-
-  const handleDownload = async () => {
-    if (!document) return;
-    
-    // Check if document is free or user has purchased it
-    if (document.price > 0 && !isPurchased) {
-      alert('Пожалуйста, купите этот документ, чтобы загрузить полную версию');
-      return;
-    }
-    
-    try {
-      const token = localStorage.getItem('auth_token');
-      const headers: HeadersInit = {
-        'Accept': 'application/json',
-      };
-      
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-      
-      const response = await fetch(`${DOCUMENT_ENDPOINTS.DOWNLOAD_DOCUMENT}/${document.id}/download`, {
-        headers,
-      });
-      
-      if (response.ok) {
-        // Create a blob from the response
-        const blob = await response.blob();
-        
-        // Create a download link
-        const url = window.URL.createObjectURL(blob);
-        const a = window.document.createElement('a');
-        a.href = url;
-        a.download = document.file_name;
-        window.document.body.appendChild(a);
-        a.click();
-        
-        // Clean up
-        window.URL.revokeObjectURL(url);
-        window.document.body.removeChild(a);
-      } else {
-        const error = await response.json();
-        alert(error.message || 'Не удалось загрузить документ');
-      }
-    } catch (error) {
-      console.error('Download error:', error);
-      alert('Произошла ошибка при загрузке документа');
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 py-16">
-        <div className="container mx-auto px-4">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
-            <p className="mt-4 text-gray-600">Загрузка документа...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader />;
 
   if (error || !document) {
     return (
-      <div className="min-h-screen bg-gray-50 py-16">
-        <div className="container mx-auto px-4">
-          <div className="text-center">
-            <h1 className="text-2xl font-bold text-gray-900 mb-4">Документ не найден</h1>
-            <p className="text-gray-600 mb-6">{error || 'Документ, который вы ищете, не существует.'}</p>
-            <button
-              onClick={() => navigate('/documents')}
-              className="bg-blue-600 text-white px-6 py-2 rounded-md hover:bg-blue-700 transition-colors"
-            >
-              Вернуться к документам
-            </button>
-          </div>
+      <div className="mx-auto max-w-3xl px-4 py-20">
+        <ErrorState message={error || 'Документ не найден'} onRetry={() => setReloadKey((key) => key + 1)} />
+        <div className="mt-6 text-center">
+          <Link to={ROUTES.DOCUMENTS} className="text-sm font-semibold text-brand-700 hover:text-brand-800">
+            Вернуться в базу документов
+          </Link>
         </div>
       </div>
     );
   }
 
+  const tone = categoryTone(document.category?.id);
+  const format = fileFormatLabel(document.file_type, document.file_name);
+  const formatIcon = fileFormatIcon(format);
+  const orderStatus = actions.orderStatus(document);
+  const purchased = orderStatus === 'paid';
+  const pending = Boolean(orderStatus) && !purchased;
+  const isFree = !Number(document.price);
+  const canPreview = hasDocumentPreview(document);
+
+  const facts = [
+    { icon: formatIcon.icon, label: 'Формат файла', value: format },
+    { icon: 'hard_drive', label: 'Размер', value: formatFileSize(document.file_size) || '—' },
+    { icon: 'category', label: 'Тип документа', value: document.document_type || 'Регламент' },
+    { icon: 'update', label: 'Обновлён', value: formatDate(document.updated_at || document.created_at) },
+  ];
+
   return (
-    <div className="min-h-screen bg-gray-50 py-16">
-      <div className="container mx-auto px-4">
-        <div className="max-w-4xl mx-auto">
-          {/* Breadcrumb */}
-          <nav className="mb-8">
-            <ol className="flex items-center space-x-2 text-sm text-gray-600">
-              <li>
-                <button
-                  onClick={() => navigate('/')}
-                  className="hover:text-blue-600 transition-colors"
-                >
-                  Главная
-                </button>
-              </li>
-              <li>/</li>
-              <li>
-                <button
-                  onClick={() => navigate('/documents')}
-                  className="hover:text-blue-600 transition-colors"
-                >
-                  Документы
-                </button>
-              </li>
-              <li>/</li>
-              <li>
-                <button
-                  onClick={() => navigate(`/documents/category/${document.category?.name.toLowerCase()}`)}
-                  className="hover:text-blue-600 transition-colors"
-                >
-                  {document.category?.name || 'Uncategorized'}
-                </button>
-              </li>
-              <li>/</li>
-              <li className="text-gray-900">{document.title}</li>
-            </ol>
-          </nav>
+    <div className="bg-[#F8FAFC]">
+      <Breadcrumbs
+        items={[
+          { label: 'База документов', to: ROUTES.DOCUMENTS },
+          ...(document.subcategory
+            ? [{ label: document.subcategory.name, to: routeHelpers.subcategoryDetail(document.subcategory.slug) }]
+            : []),
+          { label: document.title },
+        ]}
+      />
 
-          {/* Document Details */}
-          <div className="bg-white rounded-lg shadow-lg overflow-hidden">
-            <div className="p-8">
-              {/* Header */}
-              <div className="flex items-start justify-between mb-6">
-                <div className="flex-1">
-                  <div className="flex items-center space-x-3 mb-4">
-                    <span className="inline-block bg-blue-100 text-blue-800 text-sm px-3 py-1 rounded-full">
-                      {document.category?.name || 'Без категории'}
-                    </span>
-                    <span className="text-sm text-gray-500">
-                      {formatDate(document.created_at)}
-                    </span>
-                  </div>
-                  
-                  <h1 className="text-3xl font-bold text-gray-900 mb-4">
-                    {document.title}
-                  </h1>
-                  
-                  <p className="text-lg text-gray-600 leading-relaxed">
-                    {document.description}
+      <section className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:px-8">
+        <div className="min-w-0 space-y-6">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              {document.category && (
+                <span className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-bold ${tone.badge}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />
+                  {document.category.name}
+                </span>
+              )}
+              {document.document_type && (
+                <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600">
+                  {document.document_type}
+                </span>
+              )}
+            </div>
+            <h1 className="mt-4 text-2xl font-extrabold leading-tight tracking-tight text-slate-900 sm:text-3xl">
+              {document.title}
+            </h1>
+            <p className="mt-4 text-base leading-relaxed text-slate-600">
+              {document.description ||
+                'Готовый документ для внедрения и поддержания системы менеджмента. Содержит требования, порядок действий, ответственность и формы записей, необходимые для прохождения сертификационного аудита.'}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {facts.map((fact) => (
+              <div key={fact.label} className="rounded-xl border border-slate-200 bg-white p-4">
+                <span className="material-symbols-outlined text-[22px] text-brand-700">{fact.icon}</span>
+                <p className="mt-2 text-xs text-slate-500">{fact.label}</p>
+                <p className="mt-0.5 line-clamp-2 text-sm font-bold text-slate-900">{fact.value}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-brand-700">preview</span>
+                <h2 className="text-base font-bold text-slate-900">Образец документа</h2>
+              </div>
+              {document.preview_pages ? (
+                <span className="text-xs text-slate-500">Первые {document.preview_pages} стр.</span>
+              ) : null}
+            </div>
+            <div className="relative flex flex-col items-center gap-4 bg-slate-50 px-6 py-10 text-center">
+              <div className="relative h-40 w-32 rounded-md border border-slate-200 bg-white p-3 shadow-sm">
+                <div className="h-2 w-16 rounded bg-slate-200" />
+                <div className="mt-3 space-y-1.5">
+                  {[100, 90, 95, 70, 85, 60].map((width, idx) => (
+                    <div key={idx} className="h-1.5 rounded bg-slate-100" style={{ width: `${width}%` }} />
+                  ))}
+                </div>
+                <span className="absolute inset-0 flex -rotate-[30deg] items-center justify-center text-[10px] font-black uppercase tracking-widest text-slate-300">
+                  Образец
+                </span>
+              </div>
+              {canPreview ? (
+                <>
+                  <p className="max-w-md text-sm text-slate-600">
+                    Откройте фрагмент документа, чтобы оценить структуру, оформление и содержание до покупки.
                   </p>
-                </div>
-                
-                <div className="ml-8 text-right">
-                  <div className="text-3xl font-bold text-blue-600 mb-2">
-                    {document.price}₸
-                  </div>
-                  {document.price === 0 && (
-                    <span className="inline-block bg-green-100 text-green-800 text-sm px-3 py-1 rounded-full mb-4">
-                      Бесплатно
-                    </span>
-                  )}
-                  <div className="text-sm text-gray-500 mb-4">
-                    {document.buy_number} покупок
-                  </div>
-                  {isPurchased && (
-                    <div className="mb-4">
-                      <span className="inline-block bg-green-100 text-green-800 text-sm px-3 py-1 rounded-full">
-                        ✓ Куплено
-                      </span>
-                    </div>
-                  )}
-                                     <div className="space-y-2">
-                     <button
-                       onClick={handlePreview}
-                       disabled={previewLoading}
-                       className="w-full bg-gray-600 text-white px-6 py-3 rounded-md text-lg font-medium hover:bg-gray-700 transition-colors disabled:opacity-50"
-                     >
-                       {previewLoading ? 'Загрузка предпросмотра...' : document?.preview_pages 
-                         ? `Предпросмотр (первые ${document.preview_pages} ${document.preview_pages === 1 ? 'страница' : document.preview_pages < 5 ? 'страницы' : 'страниц'})`
-                         : 'Предпросмотр (первые 3 страницы)'}
-                     </button>
-                     
-                     {document.price === 0 ? (
-                       <button
-                         onClick={handleDownload}
-                         className="w-full bg-green-600 text-white px-6 py-3 rounded-md text-lg font-medium hover:bg-green-700 transition-colors"
-                       >
-                         Скачать бесплатно
-                       </button>
-                     ) : isPurchased ? (
-                       <button
-                         onClick={handleDownload}
-                         className="w-full bg-green-600 text-white px-6 py-3 rounded-md text-lg font-medium hover:bg-green-700 transition-colors"
-                       >
-                         Скачать документ
-                       </button>
-                     ) : (
-                       <button
-                         onClick={handlePurchase}
-                         className="w-full bg-blue-600 text-white px-6 py-3 rounded-md text-lg font-medium hover:bg-blue-700 transition-colors"
-                       >
-                         Купить ({document.price}₸)
-                       </button>
-                     )}
-                   </div>
-                </div>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => actions.openPreview(document)}
+                    className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 shadow-sm transition-colors hover:bg-slate-50"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">visibility</span>
+                    Открыть образец
+                  </button>
+                </>
+              ) : (
+                <p className="max-w-md text-sm text-slate-600">
+                  Для этого формата предпросмотр недоступен. Полная версия скачивается сразу после оплаты.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
 
-              {/* File Information */}
-              <div className="border-t border-gray-200 pt-6">
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Информация о файле</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="bg-gray-50 p-4 rounded-lg">
-                    <div className="text-sm text-gray-600 mb-1">Имя файла</div>
-                    <div className="font-medium">{document.file_name}</div>
-                  </div>
-                  <div className="bg-gray-50 p-4 rounded-lg">
-                    <div className="text-sm text-gray-600 mb-1">Тип файла</div>
-                    <div className="font-medium">{document.file_type}</div>
-                  </div>
-                  <div className="bg-gray-50 p-4 rounded-lg">
-                    <div className="text-sm text-gray-600 mb-1">Размер файла</div>
-                    <div className="font-medium">{formatFileSize(document.file_size)}</div>
-                  </div>
-                  <div className="bg-gray-50 p-4 rounded-lg">
-                    <div className="text-sm text-gray-600 mb-1">Создан пользователем</div>
-                    <div className="font-medium">{document.creator.name}</div>
-                  </div>
-                </div>
+        <aside className="lg:sticky lg:top-24 lg:self-start">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-200/60">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Стоимость комплекта</p>
+                <p className={`mt-1 text-4xl font-extrabold tracking-tight ${isFree ? 'text-emerald-600' : 'text-brand-700'}`}>
+                  {formatPrice(document.price)}
+                </p>
               </div>
+              {orderStatus && (
+                <span className={`flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-bold ${ORDER_STATUS[orderStatus].badge}`}>
+                  <span className="material-symbols-outlined text-[16px]">{ORDER_STATUS[orderStatus].icon}</span>
+                  {purchased ? 'Куплено' : ORDER_STATUS[orderStatus].label}
+                </span>
+              )}
+            </div>
 
-              {/* Related Documents */}
-              <div className="border-t border-gray-200 pt-6 mt-6">
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Еще из категории {document.category?.name || 'Без категории'}</h3>
-                <button
-                  onClick={() => navigate(`/documents/category/${document.category?.name.toLowerCase()}`)}
-                  className="text-blue-600 hover:text-blue-700 font-medium"
-                >
-                  Посмотреть все документы из категории {document.category?.name || 'Без категории'} →
-                </button>
+            <div className="mt-5 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${formatIcon.className}`}>
+                <span className="material-symbols-outlined">{formatIcon.icon}</span>
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-800">{document.file_name}</p>
+                <p className="text-xs text-slate-500">
+                  {format}
+                  {document.file_size ? ` · ${formatFileSize(document.file_size)}` : ''}
+                </p>
               </div>
             </div>
-                     </div>
-         </div>
-       </div>
 
-       {/* Preview Modal */}
-       {showPreview && previewUrl && (
-         <div className="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm flex items-center justify-center z-50 p-2 sm:p-4">
-           <div className="bg-white rounded-lg shadow-xl w-full max-w-6xl h-[95vh] sm:h-[90vh] flex flex-col">
-             <div className="flex items-center justify-between p-3 sm:p-4 border-b">
-               <div className="flex-1 min-w-0">
-                 <h3 className="text-base sm:text-lg font-semibold text-gray-900 truncate">
-                   Превью документа - {document?.title}
-                 </h3>
-                 <p className="text-xs sm:text-sm text-gray-600 mt-1 truncate">
-                   {document?.preview_pages 
-                     ? `Показ первых ${document.preview_pages} ${document.preview_pages === 1 ? 'страницы' : 'страниц'} • ${document?.file_name}`
-                     : `Показ первых 3 страниц • ${document?.file_name}`}
-                 </p>
-               </div>
-               <button
-                 onClick={closePreview}
-                 className="text-gray-400 hover:text-gray-600 text-xl sm:text-2xl font-bold ml-2 flex-shrink-0"
-               >
-                 ×
-               </button>
-             </div>
-             <div className="flex-1 p-2 sm:p-4 overflow-hidden">
-               <iframe
-                 src={`${previewUrl}#toolbar=0&navpanes=0&scrollbar=0&view=FitH&zoom=100`}
-                 className="w-full h-full border-0 rounded"
-                 title="Предпросмотр документа"
-               />
-             </div>
-             <div className="p-3 sm:p-4 border-t bg-gray-50">
-               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center space-y-3 sm:space-y-0">
-                 <div className="flex-1">
-                   <p className="text-xs sm:text-sm text-gray-600 mb-1 sm:mb-2">
-                     <strong>Превью:</strong> {document?.preview_pages 
-                       ? `Показываются первые ${document.preview_pages} ${document.preview_pages === 1 ? 'страница' : document.preview_pages < 5 ? 'страницы' : 'страниц'}`
-                       : 'Показываются первые 3 страницы'}
-                   </p>
-                   <p className="text-xs sm:text-sm text-gray-600">
-                     {document?.price > 0 && !isPurchased 
-                       ? 'Купите документ, чтобы загрузить полную версию.' 
-                       : isPurchased 
-                         ? 'Вы приобрели этот документ. Нажмите "Скачать документ" для получения полного файла.'
-                         : 'Нажмите "Скачать бесплатно" для получения полного документа.'
-                     }
-                   </p>
-                 </div>
-                 <div className="flex flex-col sm:flex-row space-y-2 sm:space-y-0 sm:space-x-2">
-                   {document?.price > 0 && !isPurchased && (
-                     <button
-                       onClick={() => {
-                         closePreview();
-                         handlePurchase();
-                       }}
-                       className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition-colors text-sm sm:text-base"
-                     >
-                       Купить сейчас
-                     </button>
-                   )}
-                   <button
-                     onClick={closePreview}
-                     className="bg-gray-600 text-white px-4 py-2 rounded-md hover:bg-gray-700 transition-colors text-sm sm:text-base"
-                   >
-                     Закрыть превью
-                   </button>
-                 </div>
-               </div>
-             </div>
-           </div>
-         </div>
-       )}
-     </div>
-   );
- };
+            <div className="mt-5 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => actions.buy(document)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-5 py-3.5 text-base font-semibold text-white shadow-md shadow-brand-700/20 transition-colors hover:bg-brand-800"
+              >
+                <span className="material-symbols-outlined text-[20px]">
+                  {pending ? 'pending_actions' : purchased || isFree ? 'download' : 'shopping_cart'}
+                </span>
+                {pending ? 'Перейти к заказу' : purchased ? 'Скачать документ' : isFree ? 'Скачать бесплатно' : 'Купить документ'}
+              </button>
+              {pending && <p className="text-center text-xs text-slate-500">{ORDER_STATUS[orderStatus!].hint}</p>}
+              {canPreview && (
+                <button
+                  type="button"
+                  onClick={() => actions.openPreview(document)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+                >
+                  <span className="material-symbols-outlined text-[18px]">visibility</span>
+                  Посмотреть образец
+                </button>
+              )}
+            </div>
+
+            <ul className="mt-6 space-y-2.5 border-t border-slate-100 pt-5 text-sm text-slate-600">
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-brand-700">bolt</span>
+                Мгновенный доступ после оплаты
+              </li>
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-brand-700">folder_shared</span>
+                Документ сохраняется в личном кабинете
+              </li>
+              <li className="flex gap-2.5">
+                <span className="material-symbols-outlined text-[18px] text-emerald-600">verified</span>
+                Разработано аудиторами ТОО «ИнтерСерт Консалтинг ЦентрАзия»
+              </li>
+            </ul>
+          </div>
+        </aside>
+      </section>
+
+      {(relatedLoading || related.length > 0) && (
+        <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+          <div className="mb-6 flex items-end justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Другие документы раздела</h2>
+              <p className="mt-1 text-sm text-slate-500">{document.subcategory?.name || document.category?.name}</p>
+            </div>
+            {document.subcategory && (
+              <Link
+                to={routeHelpers.subcategoryDetail(document.subcategory.slug)}
+                className="flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-800"
+              >
+                Весь раздел
+                <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+              </Link>
+            )}
+          </div>
+          {relatedLoading ? (
+            <CardSkeletonGrid count={3} itemClassName="h-[26rem]" />
+          ) : (
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {related.map((item) => (
+                <DocumentCard
+                  key={item.id}
+                  document={item}
+                  status={actions.orderStatus(item)}
+                  onPreview={actions.openPreview}
+                  onBuy={actions.buy}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <DocumentPreviewModal
+        document={actions.previewDocument}
+        status={actions.previewDocument ? actions.orderStatus(actions.previewDocument) : null}
+        onClose={actions.closePreview}
+        onBuy={(item) => {
+          actions.closePreview();
+          actions.buy(item);
+        }}
+      />
+      <Toast message={actions.message} onClose={actions.clearMessage} />
+    </div>
+  );
+};
 
 export default DocumentDetail;

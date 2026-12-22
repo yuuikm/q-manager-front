@@ -71,7 +71,7 @@ const About: FC = () => {
 
   const contactInfo = {
     phone: '+7 (727) 274-93-92',
-    email: 'info@q-manager.kz',
+    email: 'info@standard.kz',
     address: 'г.Алматы улица Байзакова, 299'
   };
 

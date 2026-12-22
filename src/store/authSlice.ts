@@ -3,11 +3,13 @@ import type { PayloadAction } from '@reduxjs/toolkit';
 import { authAPI } from 'api/auth';
 import type { LoginCredentials, RegisterData, AuthResponse } from 'api/auth';
 
-interface User {
+export interface User {
   id: number;
   username: string;
   email: string;
   phone?: string;
+  first_name?: string | null;
+  last_name?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -44,6 +44,10 @@ export const ROUTES = {
   // Certificate verification
   CERTIFICATE: '/certificate/:number',
 
+  PRIVACY_POLICY: '/privacy-policy',
+  PUBLIC_OFFER: '/public-offer',
+  PERSONAL_DATA: '/personal-data',
+
   // Admin (if needed for frontend)
   ADMIN: '/admin',
 } as const;

@@ -1,7 +1,9 @@
 import { type FC, useEffect, useState, useCallback } from 'react';
 import { sliderAPI, type Slider as SliderType } from 'api/slider';
 import { BASE_URL } from 'constants/endpoints';
-import { HERO_STATS, FALLBACK_SLIDES } from './config';
+import { ROUTES } from 'constants/routes';
+import { useLeadModal } from 'components/shared/LeadModal';
+import { HERO_STATS } from './config';
 
 interface DisplaySlide {
   id: number | string;
@@ -14,13 +16,13 @@ interface DisplaySlide {
   primaryButtonHref: string;
   primaryButtonIcon?: string;
   secondaryButtonText?: string;
-  secondaryButtonHref?: string;
   secondaryButtonIcon?: string;
   imageUrl: string;
   caption?: string;
 }
 
 const Slider: FC = () => {
+  const { openLeadModal } = useLeadModal();
   const [slides, setSlides] = useState<DisplaySlide[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -39,56 +41,17 @@ const Slider: FC = () => {
               item.description ||
               'Комплексная подготовка специалистов и аудит систем менеджмента от официального аккредитованного центра.',
             primaryButtonText: 'Подробнее',
-            primaryButtonHref: item.link_url || '#courses-catalog',
+            primaryButtonHref: item.link_url || ROUTES.COURSES,
             primaryButtonIcon: 'arrow_forward',
             secondaryButtonText: 'Получить консультацию',
-            secondaryButtonHref: '#callback-block',
             secondaryButtonIcon: 'support_agent',
             imageUrl: `${BASE_URL}/storage/${item.image_path}`,
             caption: 'Официальные квалификационные сертификаты',
           }));
           setSlides(mapped);
-        } else {
-          // Fallback to high quality stitch slides
-          setSlides(
-            FALLBACK_SLIDES.map((s) => ({
-              id: s.id,
-              badgeText: s.badge.text,
-              badgeIcon: s.badge.icon,
-              badgeVariant: s.badge.variant,
-              title: s.title,
-              description: s.description,
-              primaryButtonText: s.primaryButton.label,
-              primaryButtonHref: s.primaryButton.href,
-              primaryButtonIcon: s.primaryButton.icon,
-              secondaryButtonText: s.secondaryButton?.label,
-              secondaryButtonHref: s.secondaryButton?.href,
-              secondaryButtonIcon: s.secondaryButton?.icon,
-              imageUrl: s.image,
-              caption: s.caption,
-            }))
-          );
         }
-      } catch (error) {
-        console.error('Error in Slider component:', error);
-        setSlides(
-          FALLBACK_SLIDES.map((s) => ({
-            id: s.id,
-            badgeText: s.badge.text,
-            badgeIcon: s.badge.icon,
-            badgeVariant: s.badge.variant,
-            title: s.title,
-            description: s.description,
-            primaryButtonText: s.primaryButton.label,
-            primaryButtonHref: s.primaryButton.href,
-            primaryButtonIcon: s.primaryButton.icon,
-            secondaryButtonText: s.secondaryButton?.label,
-            secondaryButtonHref: s.secondaryButton?.href,
-            secondaryButtonIcon: s.secondaryButton?.icon,
-            imageUrl: s.image,
-            caption: s.caption,
-          }))
-        );
+      } catch {
+        setSlides([]);
       } finally {
         setLoading(false);
       }
@@ -107,7 +70,6 @@ const Slider: FC = () => {
     setCurrentIndex((prev) => (prev - 1 + slides.length) % slides.length);
   }, [slides.length]);
 
-  // Auto-slide effect
   useEffect(() => {
     if (slides.length <= 1) return;
     const interval = setInterval(nextSlide, 7000);
@@ -139,7 +101,7 @@ const Slider: FC = () => {
   return (
     <section className="relative bg-gradient-to-b from-white via-slate-50 to-[#F8FAFC] border-b border-slate-200 overflow-hidden py-8 sm:py-10 lg:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Main Slider Card - Fixed height to avoid layout shift when title or description length varies */}
+        {slides.length > 0 && (
         <div className="relative bg-white rounded-2xl shadow-xl shadow-slate-200/60 border border-slate-200 overflow-hidden h-[620px] sm:h-[560px] lg:h-[480px]">
           {slides.map((slide, index) => {
             const isActive = index === currentIndex;
@@ -152,7 +114,6 @@ const Slider: FC = () => {
                     : 'opacity-0 pointer-events-none z-0'
                 }`}
               >
-                {/* Left Text Content */}
                 <div className="max-w-2xl flex flex-col justify-center gap-3 sm:gap-4 lg:gap-5 w-full">
                   <div
                     className={`inline-flex items-center gap-2 self-start px-3 py-1 rounded-full text-xs font-semibold border ${getBadgeStyle(
@@ -177,7 +138,6 @@ const Slider: FC = () => {
                     {slide.description}
                   </p>
 
-                  {/* Action Buttons */}
                   <div className="flex flex-wrap items-center gap-3 pt-1 sm:pt-2">
                     <a
                       href={slide.primaryButtonHref}
@@ -192,8 +152,9 @@ const Slider: FC = () => {
                     </a>
 
                     {slide.secondaryButtonText && (
-                      <a
-                        href={slide.secondaryButtonHref || '#callback-block'}
+                      <button
+                        type="button"
+                        onClick={() => openLeadModal({ title: 'Получить консультацию', context: slide.title, source: 'home_slider' })}
                         className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-slate-100 text-slate-800 font-medium text-sm hover:bg-slate-200 transition-colors border border-slate-200"
                       >
                         {slide.secondaryButtonIcon && (
@@ -202,13 +163,12 @@ const Slider: FC = () => {
                           </span>
                         )}
                         <span>{slide.secondaryButtonText}</span>
-                      </a>
+                      </button>
                     )}
                   </div>
                 </div>
 
-                {/* Right Image Box */}
-                <div className="w-full lg:w-80 xl:w-96 shrink-0 h-44 sm:h-52 lg:h-72 xl:h-80 rounded-xl overflow-hidden shadow-md relative bg-slate-100">
+                        <div className="w-full lg:w-80 xl:w-96 shrink-0 h-44 sm:h-52 lg:h-72 xl:h-80 rounded-xl overflow-hidden shadow-md relative bg-slate-100">
                   <img
                     src={slide.imageUrl}
                     alt={slide.title}
@@ -224,7 +184,6 @@ const Slider: FC = () => {
             );
           })}
 
-          {/* Navigation Arrows */}
           {slides.length > 1 && (
             <>
               <button
@@ -246,7 +205,6 @@ const Slider: FC = () => {
             </>
           )}
 
-          {/* Dots Pagination */}
           {slides.length > 1 && (
             <div className="absolute bottom-4 inset-x-0 flex items-center justify-center gap-2 z-20">
               {slides.map((_, idx) => (
@@ -265,9 +223,9 @@ const Slider: FC = () => {
             </div>
           )}
         </div>
+        )}
 
-        {/* 4 Key Statistics Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
+        <div className={`grid grid-cols-2 md:grid-cols-4 gap-4 ${slides.length > 0 ? 'mt-6' : ''}`}>
           {HERO_STATS.map((stat) => (
             <div
               key={stat.id}
